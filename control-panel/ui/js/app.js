@@ -76,6 +76,7 @@ const companion = createCompanion({ onOpen: () => navigate('bunbun') });
 // #quickaccess is deferred until the first navigate() lands, otherwise the boot
 // sequence repaints focus onto Home and the menu opens with no focus inside it.
 let pendingQuick = location.hash === '#quickaccess';
+let pendingView = location.hash === '#bunbun' ? 'bunbun' : null;
 
 function onAction(action) {
   if (action === 'quick-menu') {
@@ -316,6 +317,13 @@ function navigate(view, { focus = true } = {}) {
   if (pendingQuick) {
     pendingQuick = false;
     quickMenu.open();
+  }
+  // A #bunbun deep link re-navigates after the boot paint, so her chat lands
+  // with focus inside it instead of under the home boot sequence.
+  if (pendingView) {
+    const target = pendingView;
+    pendingView = null;
+    navigate(target);
   }
 }
 

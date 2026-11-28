@@ -36,7 +36,7 @@ RULE_DESCRIPTION = "Bunny taskbar dock"
 
 # The dock's launchers. A fixed whitelist: the web UI cannot name anything.
 APPS = {
-    "bunny":    {"name": "Bun Bun",  "candidates": ("bunny-panel",)},
+    "bunny":    {"name": "Bun Bun",  "candidates": ("bunny-panel",), "args": ("--view=bunbun",)},
     "steam":    {"name": "Steam",    "candidates": ("steam",)},
     "files":    {"name": "Files",    "candidates": ("dolphin", "nautilus", "pcmanfm")},
     "browser":  {"name": "Browser",  "candidates": ("firefox", "chromium", "google-chrome-stable")},
@@ -84,7 +84,7 @@ def launch(app_id: str) -> bool:
         path = shutil.which(candidate)
         if path:
             subprocess.Popen(
-                [path],
+                [path, *spec.get("args", ())],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,

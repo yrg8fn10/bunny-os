@@ -22,12 +22,14 @@ PORT="${BUNNY_PANEL_PORT:-8421}"
 KIOSK=0
 DEV=0
 SETUP=0
+VIEW=""
 
 for arg in "$@"; do
   case "${arg}" in
     --kiosk) KIOSK=1 ;;
     --dev)   DEV=1 ;;
     --setup) SETUP=1; KIOSK=1 ;;
+    --view=*) VIEW="${arg#--view=}" ;;
     *) echo "bunny-panel: ignoring unknown argument ${arg}" >&2 ;;
   esac
 done
@@ -176,6 +178,11 @@ else
 fi
 
 # shellcheck disable=SC2054  # Chromium feature lists use commas, not array separators
+# Deep link: the dock's Bun Bun icon opens her chat view directly.
+if (( ! SETUP )) && [[ -n "${VIEW}" ]]; then
+  PANEL_URL="${PANEL_URL}#${VIEW}"
+fi
+
 CHROME_ARGS=(
   --app="${PANEL_URL}"
   --no-first-run
