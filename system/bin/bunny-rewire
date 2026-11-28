@@ -63,6 +63,55 @@ else
   info "setup finished; wizard autostart cleared"
 fi
 
+# Bun Bun's on-screen presence: the bunhud layer-shell overlay, on the
+# desktop and over games in Game Mode. install.sh wired this once, at flash
+# time; a Deck upgraded from an image that predates bunhud never got the
+# unit, so she never appeared on screen. Same wiring class as the dock.
+PREFIX="${PREFIX:-/usr/local}"
+BUNHUD_DIR=""
+# BIN-style raw paths: LIB may already point at the staged tree in DESTDIR
+# mode, and the payload puts bunhud under /opt/bunbun on upgraded Decks.
+for cand in "${LIB}/bunhud" "${DESTDIR}/opt/bunbun/tools/bunhud" "/opt/bunbun/tools/bunhud"; do
+  if [[ -f "${cand}/bunhud.py" ]]; then BUNHUD_DIR="${cand}"; break; fi
+done
+if [[ -n "${BUNHUD_DIR}" ]]; then
+  mkdir -p "${DESTDIR}${PREFIX}/lib/systemd/user" 2>/dev/null || true
+  put "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-bunhud.service" <<EOF
+[Unit]
+Description=Bun Bun - native presence layer (bunhud)
+PartOf=graphical-session.target
+After=graphical-session.target bunny-bunbun.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 ${BUNHUD_DIR}/bunhud.py --mam --sprite ${BUNHUD_DIR}/assets/bunhud-placeholder.png --listening-sprite ${BUNHUD_DIR}/assets/bunhud-listening.png --frames-dir ${BUNHUD_DIR}/assets/idle
+Environment=PYTHONPATH=${BUNHUD_DIR}/pylibs:${BUNHUD_DIR}
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=5s
+
+[Install]
+WantedBy=default.target
+EOF
+  chmod 0644 "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-bunhud.service" 2>/dev/null || true
+  info "unit: bunny-bunhud.service (${BUNHUD_DIR})"
+  if [[ -z "${DESTDIR}" ]]; then
+    if systemctl --global enable bunny-bunhud.service 2>/dev/null; then
+      info "bunhud   : enabled for every future login"
+    else
+      mkdir -p /etc/systemd/user/default.target.wants 2>/dev/null || true
+      ln -sfn "${PREFIX}/lib/systemd/user/bunny-bunhud.service" \
+        /etc/systemd/user/default.target.wants/bunny-bunhud.service 2>/dev/null || true
+      info "bunhud   : enabled via the wants symlink"
+    fi
+  else
+    info "[destdir] bunhud unit installed, systemctl not run"
+  fi
+else
+  warn "bunhud not found; Bun Bun will not appear on screen until the next payload"
+fi
+
 # Live session: bring the dock up now, not just on the next login. Skipped in
 # DESTDIR staging mode, and never touched while Game Mode (gamescope) is live.
 if [[ -z "${DESTDIR}" && -x "${BIN}/bunny-taskbar" ]]; then
@@ -79,6 +128,13 @@ if [[ -z "${DESTDIR}" && -x "${BIN}/bunny-taskbar" ]]; then
       info "dock launched live for ${user}"
     else
       info "live launch skipped for ${user}; the dock starts on next Desktop Mode login"
+    fi
+    # Bun Bun's overlay: start her live too when her unit is in place.
+    if [[ -n "${BUNHUD_DIR}" && -f "${PREFIX}/lib/systemd/user/bunny-bunhud.service" ]]; then
+      if runuser -u "$user" -- env "XDG_RUNTIME_DIR=${rtd}" \
+          systemctl --user start bunny-bunhud.service >/dev/null 2>&1; then
+        info "bunhud launched live for ${user}"
+      fi
     fi
   done < <(awk -F: '($3>=1000){print $1"|"$3}' /etc/passwd)
 fi
