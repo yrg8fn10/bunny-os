@@ -20,6 +20,8 @@ export function render(root, ctx) {
   const online = Boolean(bunbun.online);
   const line = bunbun.line || 'Hi hi! I am Bun Bun. I watch the game, keep notes, and try very hard not to spoil the good bits.';
   const s = (key, fallback) => setting(state, key, fallback);
+  const chat = Array.isArray(bunbun.chat) ? bunbun.chat : [];
+  const draft = String(state.bunbunChatDraft || '');
 
   const active = coop.active;
   const allowlist = Array.isArray(coop.allowlist) ? coop.allowlist : [];
@@ -49,6 +51,21 @@ export function render(root, ctx) {
           <button class="btn" data-focusable data-action="ask-hint" data-secret="1">${icon('shield')} Secret hint</button>
           <button class="btn" data-focusable data-action="say-hi">${icon('bunny')} Say hi</button>
         </div>
+      </div>
+    </section>
+
+    <section class="panel bunbun-chat" aria-label="Chat with Bun Bun">
+      <div class="section__title">Chat with Bun Bun</div>
+      <div class="chat-log" id="bunbun-chat-log">
+        ${chat.length ? chat.map((m) => `
+          <div class="chat-log__row chat-log__row--${m.who === 'you' ? 'you' : 'bun'}">
+            <span class="chat-log__name">${m.who === 'you' ? 'You' : 'Bun Bun'}</span>
+            <p>${esc(m.text)}</p>
+          </div>`).join('') : '<p class="chat-log__empty">Nothing said yet. Type below and she answers right here.</p>'}
+      </div>
+      <div class="chat-log__compose">
+        <input id="bunbun-chat-input" class="chat-log__input" type="text" placeholder="Talk to Bun Bun..." value="${esc(draft)}" autocomplete="off" data-focusable>
+        <button class="btn btn--primary" data-action="chat-send" data-focusable>Send</button>
       </div>
     </section>
 
@@ -149,4 +166,15 @@ export function render(root, ctx) {
       </section>
     </div>
   `;
+  const chatInput = root.querySelector('#bunbun-chat-input');
+  if (chatInput) {
+    chatInput.value = draft;
+    if (state.bunbunChatFocus) {
+      chatInput.focus();
+      const end = chatInput.value.length;
+      chatInput.setSelectionRange?.(end, end);
+    }
+  }
+  const chatLog = root.querySelector('#bunbun-chat-log');
+  if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
 }

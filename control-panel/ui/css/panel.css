@@ -607,3 +607,17 @@ button.platform { text-align: left; }
 .footer-note { margin-top: 26px; font-size: 11px; color: var(--muted-2); text-align: center; line-height: 1.6; }
 .row--stack { flex-direction: column; align-items: stretch; }
 .row--stack .row__control { align-self: flex-start; }
+
+/* Bun Bun chat: the conversation list lives at the top of her view. */
+.bunbun-chat { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.chat-log { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; padding-right: 4px; }
+.chat-log__row { display: flex; flex-direction: column; align-items: flex-start; max-width: 78%; }
+.chat-log__row--you { align-self: flex-end; align-items: flex-end; }
+.chat-log__row p { margin: 2px 0 0; padding: 8px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); font-size: 14px; line-height: 1.4; }
+.chat-log__row--bun p { background: rgba(255, 143, 194, 0.14); border: 1px solid rgba(255, 143, 194, 0.25); }
+.chat-log__name { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+.chat-log__row--bun .chat-log__name { color: var(--pink-soft); }
+.chat-log__empty { color: var(--muted); font-size: 13px; margin: 0; }
+.chat-log__compose { display: flex; gap: 8px; }
+.chat-log__input { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; }
+.chat-log__input:focus { outline: 2px solid var(--pink-soft); outline-offset: 1px; }

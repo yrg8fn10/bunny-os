@@ -37,7 +37,7 @@ const state = {
   settings: {},
   library: null,
   libraryFilter: 'all',
-  bunbun: { online: false, status: null, line: '' },
+  bunbun: { online: false, status: null, line: '', chat: [] },
   connection: { mode: 'mock', label: 'Offline preview' },
   busy: false,
 };
@@ -268,6 +268,7 @@ function onAgentEvent(event) {
   state.bunbun.online = true;
   if (text) {
     state.bunbun.line = text;
+    pushBunLine(text);
     if (/hint|commentary|coop|consent/i.test(event.topic)) {
       toast(text, { title: 'Bun Bun', bunbun: true });
     }
@@ -440,8 +441,33 @@ async function askHint(secret) {
     return;
   }
   state.bunbun.line = hint.text;
+  pushBunLine(hint.text);
   toast(hint.text, { title: 'Bun Bun', bunbun: true });
   if (state.view === 'bunbun' || state.view === 'home') renderView();
+}
+
+function pushBunLine(text) {
+  const chat = state.bunbun.chat;
+  const last = chat[chat.length - 1];
+  if (last && last.who === 'bun' && last.text === text) return;
+  chat.push({ who: 'bun', text });
+  if (chat.length > 60) chat.splice(0, chat.length - 60);
+}
+
+async function chatSend(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return;
+  state.bunbun.chat.push({ who: 'you', text });
+  state.bunbunChatDraft = '';
+  if (state.bunbun.chat.length > 60) state.bunbun.chat.splice(0, state.bunbun.chat.length - 60);
+  let result = null;
+  try {
+    result = await api.say(text);
+  } catch (err) {
+    toast(String(err?.message || err), { title: 'Bun Bun', kind: 'warn' });
+  }
+  if (result && result.text) pushBunLine(result.text);
+  if (state.view === 'bunbun') renderView();
 }
 
 async function sayHi() {
@@ -451,6 +477,7 @@ async function sayHi() {
     return;
   }
   state.bunbun.line = result.text || 'Hi hi!';
+  pushBunLine(result.text || 'Hi hi!');
   toast(result.text || 'Hi hi!', { title: 'Bun Bun', bunbun: true });
   renderView();
 }
@@ -762,6 +789,7 @@ const ACTIONS = {
   'toggle-setting': (el) => toggleSetting(el),
   'ask-hint': (el) => askHint(el.dataset.secret === '1'),
   'say-hi': () => sayHi(),
+  'chat-send': () => chatSend(document.getElementById('bunbun-chat-input')?.value),
   'join-lobby': () => joinLobby(),
   'leave-lobby': async () => {
     await api.leaveCoop();
@@ -813,6 +841,12 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  const chatInput = event.target.closest?.('#bunbun-chat-input');
+  if (chatInput && event.key === 'Enter') {
+    event.preventDefault();
+    ACTIONS['chat-send']();
+    return;
+  }
   const invite = event.target.closest?.('[data-invite-input]');
   if (invite && event.key === 'Enter') {
     event.preventDefault();
@@ -821,6 +855,12 @@ document.addEventListener('keydown', (event) => {
 });
 
 document.addEventListener('input', (event) => {
+  const chatInput = event.target.closest?.('#bunbun-chat-input');
+  if (chatInput) {
+    state.bunbunChatDraft = chatInput.value;
+    state.bunbunChatFocus = true;
+    return;
+  }
   const slider = event.target.closest?.('[data-setting-range]');
   if (!slider) return;
   const min = Number(slider.min);
@@ -844,6 +884,14 @@ document.addEventListener('change', (event) => {
   const slider = event.target.closest?.('[data-setting-range]');
   if (!slider) return;
   applySetting(slider.dataset.settingRange, slider.value);
+});
+
+document.addEventListener('focusin', (event) => {
+  if (event.target.closest?.('#bunbun-chat-input')) state.bunbunChatFocus = true;
+});
+
+document.addEventListener('focusout', (event) => {
+  if (event.target.closest?.('#bunbun-chat-input')) state.bunbunChatFocus = false;
 });
 
 // ---------------------------------------------------------------------------
