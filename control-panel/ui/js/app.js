@@ -560,22 +560,152 @@ async function purgeMemory() {
   if (state.view === 'bunbun' || state.view === 'settings') renderView();
 }
 
-async function checkUpdate(apply = false) {
-  if (apply) {
-    const agreed = await confirmModal({
-      eyebrow: 'Updates',
-      title: 'Stage this update?',
-      text: 'The image-based core downloads in the background and keeps the previous deployment for rollback. You choose when to reboot.',
-      confirmLabel: 'Stage update',
-    });
-    if (!agreed) return;
+let updateUi = null;
+
+function ensureUpdateStyles() {
+  if (document.getElementById('bunny-update-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'bunny-update-styles';
+  style.textContent = `
+    .u-overlay { position: fixed; inset: 0; z-index: 9999; display: flex;
+      align-items: center; justify-content: center;
+      background: rgba(24, 10, 20, 0.72); backdrop-filter: blur(6px); }
+    .u-card { width: min(520px, 92vw); border-radius: 18px; padding: 22px 24px;
+      background: #fff7fb; color: #3d2233; text-align: center;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.35); border: 1px solid #ffd3ea; }
+    .u-title { font-size: 18px; font-weight: 700; margin-bottom: 14px; }
+    .u-spinner { width: 42px; height: 42px; margin: 6px auto 14px;
+      border-radius: 50%; border: 4px solid #ffd3ea; border-top-color: #ff7ac2;
+      animation: u-spin 0.9s linear infinite; }
+    @keyframes u-spin { to { transform: rotate(360deg); } }
+    .u-status { font-size: 14px; line-height: 1.5; margin-bottom: 10px; }
+    .u-log { display: block; text-align: left; max-height: 38vh; overflow: auto;
+      background: #2b1622; color: #ffd3ea; border-radius: 10px; padding: 10px 12px;
+      font-size: 11px; line-height: 1.5; margin: 8px 0 12px; white-space: pre-wrap; }
+    .u-close { border: 0; border-radius: 999px; padding: 10px 22px; font-size: 14px;
+      font-weight: 600; color: #fff; background: #ff7ac2; cursor: pointer; }
+    .u-hidden { display: none !important; }
+  `;
+  document.head.appendChild(style);
+}
+
+function showUpdateOverlay() {
+  ensureUpdateStyles();
+  if (updateUi) return updateUi;
+  const wrap = document.createElement('div');
+  wrap.className = 'u-overlay';
+  wrap.innerHTML = `
+    <div class="u-card" role="dialog" aria-label="Updating Bun Bun">
+      <div class="u-title">Updating Bun Bun</div>
+      <div class="u-spinner"></div>
+      <div class="u-status">Fetching the newest update from the channel...</div>
+      <pre class="u-log u-hidden"></pre>
+      <button class="u-close u-hidden" type="button">Close</button>
+    </div>`;
+  document.body.appendChild(wrap);
+  updateUi = wrap;
+  return wrap;
+}
+
+function finishUpdate(wrap, message, logText) {
+  const card = wrap.querySelector('.u-card');
+  card.querySelector('.u-spinner').classList.add('u-hidden');
+  card.querySelector('.u-status').textContent = message;
+  const log = card.querySelector('.u-log');
+  if (logText) {
+    log.classList.remove('u-hidden');
+    log.textContent = logText;
+    log.scrollTop = log.scrollHeight;
   }
+  const close = card.querySelector('.u-close');
+  close.classList.remove('u-hidden');
+  close.addEventListener('click', () => { wrap.remove(); updateUi = null; });
+}
+
+async function runUpdateFlow() {
+  const wrap = showUpdateOverlay();
+  const status = wrap.querySelector('.u-status');
+  let shown = 0;
+  let misses = 0;
+  const deadline = Date.now() + 30 * 60 * 1000;
   try {
-    const result = await api.update(apply ? 'apply' : 'check');
-    const output = String(result?.output || '').trim().split('\n').slice(0, 2).join(' · ');
-    toast(output || (apply ? 'Update staged.' : 'Everything is up to date.'), {
-      title: 'Updates', timeout: 8000,
+    const started = await api.update('apply');
+    if (started?.dry_run) {
+      finishUpdate(wrap, 'Demo mode: the update flow is wired but does nothing here.');
+      return;
+    }
+    if (started?.started === false && started?.output) status.textContent = started.output;
+    for (;;) {
+      if (Date.now() > deadline) {
+        finishUpdate(wrap, 'Still running in the background; Bun Bun finishes on her own. You can close this and check the version later.');
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+      let st = null;
+      try { st = await api.updateStatus(); } catch { st = null; }
+      if (!st) {
+        misses += 1;
+        if (misses > 10) {
+          finishUpdate(wrap, 'Lost contact with the updater; nothing was lost. Check again in a minute.');
+          return;
+        }
+        continue;
+      }
+      misses = 0;
+      if (Array.isArray(st.lines) && st.lines.length > shown) {
+        shown = st.lines.length;
+        const log = wrap.querySelector('.u-log');
+        log.classList.remove('u-hidden');
+        log.textContent = st.lines.join('\n');
+        log.scrollTop = log.scrollHeight;
+      }
+      if (st.state === 'done') {
+        finishUpdate(wrap, `Update complete${st.version ? ': Bun Bun is on ' + st.version : ''}. Quick restart done, bam, you're good.`);
+        if (typeof loadAgent === 'function') { try { await loadAgent(); } catch {} }
+        if (typeof loadBuildInfo === 'function') { try { await loadBuildInfo(); } catch {} }
+        return;
+      }
+      if (st.state === 'failed') {
+        finishUpdate(wrap, "The update didn't finish. Nothing was lost; you can run it again.",
+          (st.lines || []).slice(-6).join('\n'));
+        return;
+      }
+    }
+  } catch (err) {
+    finishUpdate(wrap, String(err?.message || err));
+  }
+}
+
+async function checkUpdate(apply = false) {
+  const agreed = await confirmModal({
+    eyebrow: 'Updates',
+    title: apply ? 'Update Bun Bun now?' : 'Check for updates?',
+    text: apply
+      ? 'Bun Bun checks the channel, applies the newest update, keeps your files and mods, and restarts at the end. No console commands.'
+      : 'Bun Bun checks the update channel and reports the newest build. Nothing changes until you press Update.',
+    confirmLabel: apply ? 'Update now' : 'Check now',
+  });
+  if (!agreed) return;
+  try {
+    if (apply) { runUpdateFlow(); return; }
+    const result = await api.update('check');
+    if (result?.dry_run) {
+      toast('Demo mode: the update flow is wired but does nothing here.', { title: 'Updates' });
+      return;
+    }
+    const output = String(result?.output || '').trim();
+    const upToDate = /up to date|no update|already/i.test(output);
+    if (upToDate || !output) {
+      toast(output || "You're up to date.", { title: 'Updates', timeout: 8000 });
+      return;
+    }
+    const go = await confirmModal({
+      eyebrow: 'Updates',
+      title: 'Update Bun Bun now?',
+      text: output,
+      confirmLabel: 'Update now',
     });
+    if (go) runUpdateFlow();
   } catch (err) {
     toast(String(err?.message || err), { title: 'Updates', kind: 'warn' });
   }

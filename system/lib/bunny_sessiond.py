@@ -673,7 +673,8 @@ class BunnyService:
     READ_COMMANDS = {"ping", "status", "get-settings", "library", "help"}
     ADMIN_COMMANDS = {
         "set-settings", "set-mode", "switch-mode", "launch", "power",
-        "agent", "input-agent", "installer", "update", "audit-tail",
+        "agent", "input-agent", "installer", "update", "update-status",
+        "audit-tail",
     }
     PLATFORMS = {
         "steam": ["steam"],
@@ -924,22 +925,29 @@ class BunnyService:
         return {"lines": lines}
 
     def cmd_update(self, args: dict[str, Any]) -> dict[str, Any]:
+        """The one-tap update flow, driven by the payload channel.
+
+        check  - ask the channel what is newest, change nothing.
+        apply  - run the payload updater in the background (it keeps saved
+                 data and mods, rewires the desktop and restarts Bun Bun at
+                 the end), streaming progress for the panel.
+        status - read the live progress of that run.
+        """
         action = str(args.get("action", "check"))
-        if action not in {"check", "apply"}:
-            raise Invalid("action must be check|apply")
-        script = "/usr/local/bin/bunny-update"
+        if action not in {"check", "apply", "status"}:
+            raise Invalid("action must be check|apply|status")
+        if action == "status":
+            return self._update_status()
+        script = "/usr/local/bin/bunny-update-payload"
+        if not Path(script).exists():
+            script = "/usr/local/bin/bunny-update"
         if self.dry_run:
             return {"dry_run": True, "action": action,
                     "output": "dry-run: no update performed"}
         if not Path(script).exists():
-            raise Invalid("bunny-update is not installed")
+            raise Invalid("the updater is not installed")
         if action == "apply":
-            self._systemctl("start", "bunny-update.service")
-            return {
-                "started": True,
-                "unit": "bunny-update.service",
-                "output": "update staged in the background; watch bunny-update.service",
-            }
+            return self._update_apply(script)
         try:
             proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
                 [script, "--check"], check=False, timeout=180,
@@ -950,6 +958,72 @@ class BunnyService:
         output = (proc.stdout + proc.stderr).strip()[-2000:]
         return {"ok": proc.returncode == 0, "action": "check",
                 "output": output or "everything is up to date"}
+
+    def _update_apply(self, script: str) -> dict[str, Any]:
+        import threading  # local to the update flow
+
+        if getattr(self, "_update_job", None) and self._update_job.poll() is None:
+            return {"started": False, "running": True,
+                    "output": "an update is already running"}
+        if not Path(script).exists():
+            raise Invalid("the updater is not installed")
+        self._update_job = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+            [script, "--yes"], stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, bufsize=1,
+        )
+        threading.Thread(target=self._update_watch, daemon=True).start()
+        return {"started": True, "running": True,
+                "output": "update running; Bun Bun restarts at the end"}
+
+    def _update_watch(self) -> None:
+        """Follow the updater process and publish its progress for the panel."""
+        proc = self._update_job
+        started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        lines: list[str] = []
+        for raw in iter(proc.stdout.readline, ""):
+            text = raw.strip()
+            if text:
+                lines.append(text)
+            self._write_update_progress("running", lines, started)
+        proc.wait()
+        state = "done" if proc.returncode == 0 else "failed"
+        version = None
+        try:
+            info = json.loads(
+                Path("/etc/bunny/build-info.json").read_text("utf-8"))
+            version = str(info.get("version") or "") or None
+        except (OSError, json.JSONDecodeError):
+            version = None
+        self._write_update_progress(state, lines, started, version=version)
+        self._update_job = None
+
+    def _write_update_progress(self, state: str, lines: list[str],
+                               started: str, version: Any = None) -> None:
+        try:
+            path = Path("/var/lib/bunny/update-progress.json")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {"state": state, "lines": lines[-40:],
+                       "started_utc": started, "version": version,
+                       "finished_utc": None if state == "running" else
+                       time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            path.write_text(json.dumps(payload, indent=1) + "\n")
+        except OSError:
+            pass
+
+    def _update_status(self) -> dict[str, Any]:
+        running = bool(getattr(self, "_update_job", None)
+                       and self._update_job.poll() is None)
+        data: dict[str, Any] = {"state": "idle", "lines": [], "version": None}
+        try:
+            raw = json.loads(Path(
+                "/var/lib/bunny/update-progress.json").read_text("utf-8"))
+            if isinstance(raw, dict):
+                data.update(raw)
+        except (OSError, json.JSONDecodeError):
+            pass
+        if running:
+            data["state"] = "running"
+        return data
 
     # -- helpers ------------------------------------------------------------
     def _active_user(self) -> str:

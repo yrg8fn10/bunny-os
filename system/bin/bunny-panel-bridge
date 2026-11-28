@@ -58,7 +58,7 @@ VERSION = str(BUILD_INFO.get("version") or "").strip() or "0.2.0"
 ALLOWED_COMMANDS = {
     "ping", "status", "get-settings", "set-settings",
     "set-mode", "switch-mode", "launch", "library",
-    "agent", "input-agent", "power", "update",
+    "agent", "input-agent", "power", "update", "update-status",
     "installer", "audit-tail", "help",
 }
 

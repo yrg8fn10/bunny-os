@@ -264,6 +264,8 @@ export function createMockBackend() {
         return { ok: true, action: args.action || 'status' };
       case 'input-agent':
         return { ok: true, enabled: Boolean(args.enable) };
+      case 'update-status':
+        return { state: 'idle', lines: [], version: null };
       case 'update':
         return {
           ok: true,

@@ -154,6 +154,8 @@ export class PanelApi {
 
   update(action = 'check') { return this.call('update', { action }); }
 
+  updateStatus() { return this.call('update-status', {}); }
+
   audit(lines = 40) { return this.call('audit-tail', { lines }); }
 
   // -- Bun Bun agent ------------------------------------------------------
