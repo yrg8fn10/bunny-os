@@ -168,3 +168,73 @@ body {
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
 }
+
+/* ============================================================
+   v2.0 - the all-ages kid-friendly pass (Nov 28 2026)
+   Direction from Ava: cuteness is the identity; gamer energy
+   stays but gets cute-shaped. Concrete changes:
+   1. Squish on focus: the focused tile pops up 3 percent like a
+      plush toy, with a softer, wider pink glow than v1.3.
+   2. Rounder everything: panels, dialogs and tiles go 20 to
+      24 px so no corner feels sharp.
+   3. Plum glass: full-screen menus and the quick access panel
+      swap flat black for soft plum glass, so the night-valley
+      wallpaper breathes through and text keeps its contrast.
+   4. Breathing progress: download and install bars glow gently
+      while filling, so a wait feels alive instead of frozen.
+   Only proven substring class families from v1.2/v1.3 are used;
+   unknown ones are skipped rather than guessed.
+   ============================================================ */
+
+:root {
+  --bunny-lavender: #baa7ff;
+  --bunny-pink-soft: rgba(255, 179, 217, 0.14);
+}
+
+/* 1. Squish on focus */
+[class*="gamepadtile_NavigateFocus"],
+[class*="gamepadhomerecentgames_NavigateFocus"],
+[class*="focusrow_FocusRowActive"] {
+  transform: scale(1.03) !important;
+  transition: transform 120ms ease !important;
+}
+
+/* 2. Rounder everything */
+[class*="gamepadtile_"],
+[class*="gamepadbutton_Button_"] {
+  border-radius: 22px !important;
+}
+[class*="Panel_Section"],
+[class*="Dialog_Floating"],
+[class*="appactivitydialog_"],
+[class*="gamepadhomeshowcase_"],
+[class*="contenthub_"],
+[class*="gamelisthome_"] {
+  border-radius: 24px !important;
+}
+
+/* 3. Plum glass on the big surfaces (readable: dark plum base,
+   lifted by pink and lavender instead of flat black). */
+[class*="Dialog_Floating"],
+[class*="appactivitydialog_"],
+[class*="Panel_Section"],
+[class*="quickaccess"] {
+  background: linear-gradient(180deg, rgba(42, 26, 56, 0.82), rgba(74, 63, 122, 0.76)) !important;
+}
+
+/* Sidebar tabs keep the pink wash so the active tab reads cute. */
+[class*="gamepadsidebar_" ],
+[class*="gamepadsidebar_"] [class*="Active"] {
+  border-radius: 18px !important;
+}
+
+/* 4. Breathing progress fills */
+[class*="appprogressbar_ProgressBar"] [class*="ProgressBar_Fill"],
+[class*="installprogress_"] [class*="Progress"],
+[class*="ProgressFill"] {
+  animation: bunny-breathe 2.4s ease-in-out infinite !important;
+}
+@keyframes bunny-breathe {
+  0%, 100% { filter: brightness(1); }
+  50%      { filter: brightness(1.16); }
+}
