@@ -152,7 +152,7 @@ def download_file(url, dest, size, sha256, tries=4):
                         # rpm-ostree-style progress: the console (and the
                         # Control Panel update screen) should show the files
                         # coming down, not just the end result.
-                        step = max(1 << 25, (size or (1 << 30)) // 10)
+                        step = max(1 << 23, (size or (1 << 30)) // 10)
                         if pos - last_report >= step:
                             last_report = pos
                             if size:
