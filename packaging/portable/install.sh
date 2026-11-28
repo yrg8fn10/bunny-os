@@ -556,34 +556,16 @@ chmod 0644 "${DESTDIR}${APPS}/bunny-os.desktop" "${DESTDIR}${APPS}/bunny-os-setu
 info "apps     : bunny-os.desktop, bunny-os-setup.desktop"
 
 if (( AUTOSTART )); then
-  run install -d -m 0755 "${DESTDIR}${AUTOSTART_DIR}"
-  # The desktop dock: starts with Desktop Mode, Game Mode untouched.
-  put "${DESTDIR}${AUTOSTART_DIR}/bunny-taskbar.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Bunny taskbar
-Comment=The Bun Bun desktop dock: Mac-like, cute, bunny-pink
-Exec=${BIN}/bunny-taskbar
-Terminal=false
-Categories=Utility;
-Keywords=taskbar;dock;bunny;
-X-KDE-autostart-phase=desktop
-EOF
-  chmod 0644 "${DESTDIR}${AUTOSTART_DIR}/bunny-taskbar.desktop" 2>/dev/null || true
-  put "${DESTDIR}${AUTOSTART_DIR}/bunny-os-setup.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Bunny OS Setup
-Comment=Opens once, on the first login after install
-Exec=${BIN}/bunny-os-setup
-Icon=${LIB}/ui/assets/bunny.svg
-Terminal=false
-X-GNOME-Autostart-enabled=true
-X-KDE-autostart-after=panel
-EOF
-  chmod 0644 "${DESTDIR}${AUTOSTART_DIR}/bunny-os-setup.desktop" 2>/dev/null || true
-  info "autostart: the wizard opens on the next login until it is finished"
+  REWIRE="${BIN}/bunny-rewire"
+  [[ -x "${REWIRE}" ]] || REWIRE="${HERE}/bin/bunny-rewire"
+  if [[ -x "${REWIRE}" ]]; then
+    BIN="${BIN}" LIB="${LIB}" APPS="${APPS}" AUTOSTART_DIR="${AUTOSTART_DIR}" \
+      DESTDIR="${DESTDIR:-}" "${REWIRE}" || warn "rewire failed; autostart may be missing"
+  else
+    warn "bunny-rewire missing from the payload; autostart not wired"
+  fi
 fi
+
 
 # --- 5. shims ----------------------------------------------------------------
 # Bazzite's /usr/local is the one writable, update-proof place on the machine,

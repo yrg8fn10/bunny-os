@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -252,15 +253,26 @@ def pin_kwin_rule(width: int, height: int) -> bool:
     return True
 
 
-def find_browser() -> str | None:
+def find_browser() -> list[str] | None:
     env = os.environ.get("BUNNY_BROWSER")
     if env and shutil.which(env):
-        return env
+        return [env]
     for candidate in ("chromium", "chromium-browser", "google-chrome-stable",
                       "google-chrome", "microsoft-edge", "brave-browser"):
         path = shutil.which(candidate)
         if path:
-            return path
+            return [path]
+    # Bazzite and SteamOS may only carry a Chromium-family browser as a
+    # flatpak; bunny-panel already falls back this way, so the dock does too.
+    if shutil.which("flatpak"):
+        for app in ("org.chromium.Chromium", "com.google.Chrome", "com.brave.Browser"):
+            try:
+                probe = subprocess.run(["flatpak", "info", app],
+                                       capture_output=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if probe.returncode == 0:
+                return ["flatpak", "run", app]
     return None
 
 
@@ -283,6 +295,18 @@ def main() -> int:
         subprocess.run(["pkill", "-f", "bunny-taskbar-profile"], capture_output=True)
         subprocess.run(["pkill", "-f", "system/bin/bunny-taskbar"], capture_output=True)
         print("bunny-taskbar: stopped")
+        return 0
+
+    # Single instance: if a dock is already serving this port, stand down so
+    # rewire, autostart and an upgrade restart can never double-launch it.
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.settimeout(1.0)
+    try:
+        already = probe.connect_ex(("127.0.0.1", args.port)) == 0
+    finally:
+        probe.close()
+    if already:
+        LOG.info("a taskbar is already serving on port %d; nothing to do", args.port)
         return 0
 
     ui = args.ui
@@ -317,7 +341,7 @@ def main() -> int:
     profile = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "bunny" / "taskbar-profile"
     subprocess.Popen(
         [
-            browser,
+            *browser,
             "--app=http://127.0.0.1:%d/" % args.port,
             "--window-size=980,92",
             "--class=bunny-taskbar",

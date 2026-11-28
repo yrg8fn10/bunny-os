@@ -449,6 +449,28 @@ def main():
 
     install_extras(top)
 
+    # Desktop wiring: the taskbar autostart and friends. install.sh only ran
+    # once, when this machine was first installed, so anything wired after
+    # that must be re-wired here or it never reaches an upgraded machine.
+    rewire_src = os.path.join(top, "bin", "bunny-rewire")
+    if os.path.isfile(rewire_src):
+        try:
+            os.makedirs(args.bin_dir, exist_ok=True)
+            rewire_dst = os.path.join(args.bin_dir, "bunny-rewire")
+            shutil.copy2(rewire_src, rewire_dst)
+            os.chmod(rewire_dst, 0o755)
+            proc = subprocess.run([rewire_dst], capture_output=True, text=True,
+                                  timeout=120)
+            for line in (proc.stdout or "").splitlines():
+                if line.strip():
+                    log(line.strip())
+            for line in (proc.stderr or "").splitlines():
+                if line.strip():
+                    log(line.strip())
+            log("desktop wiring refreshed")
+        except Exception as e:
+            log("desktop wiring skipped: %r" % e)
+
     # Desktop wallpaper helper: keep /usr/local/bin current (writable even on
     # immutable Bazzite); the ISO's /usr/bin copy stays untouched. The helper
     # itself falls back to /var/lib/bunny/os/wallpapers when /usr is read-only.

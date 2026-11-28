@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  bunny-rewire - the one place that wires Bunny OS into the desktop.
+#
+#  install.sh runs it on a fresh install and bunny-update-payload runs it
+#  after every payload swap, so wiring added after the original install (the
+#  taskbar autostart, the setup entry) reaches an upgraded Deck instead of
+#  waiting for a reflash. Idempotent: safe to run any number of times.
+#
+#  Honors the environment install.sh uses:
+#    DESTDIR  staging root; empty = the live system (with DESTDIR set the
+#             live-session launch is skipped)
+#    BIN LIB APPS AUTOSTART_DIR  install locations
+# =============================================================================
+set -u
+info() { printf 'rewire   : %s\n' "$*"; }
+warn() { printf 'rewire   : WARN %s\n' "$*"; }
+
+BIN="${BIN:-/usr/local/bin}"
+LIB="${LIB:-/usr/local/lib/bunny}"
+APPS="${APPS:-/usr/local/share/applications}"
+AUTOSTART_DIR="${AUTOSTART_DIR:-/etc/xdg/autostart}"
+DESTDIR="${DESTDIR:-}"
+
+mkdir -p "${DESTDIR}${AUTOSTART_DIR}" "${DESTDIR}${APPS}" 2>/dev/null || {
+  warn "cannot create ${AUTOSTART_DIR} under DESTDIR='${DESTDIR}'"; exit 1; }
+
+put() {
+  cat > "$1"
+  chmod 0644 "$1" 2>/dev/null || true
+}
+
+# The desktop dock: starts with Desktop Mode, Game Mode untouched.
+put "${DESTDIR}${AUTOSTART_DIR}/bunny-taskbar.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Bunny taskbar
+Comment=The Bun Bun desktop dock: Mac-like, cute, bunny-pink
+Exec=${BIN}/bunny-taskbar
+Terminal=false
+Categories=Utility;
+Keywords=taskbar;dock;bunny;
+X-KDE-autostart-phase=desktop
+EOF
+info "autostart: bunny-taskbar.desktop"
+
+# The first-boot wizard: wired only while setup is still pending.
+if [[ ! -f "${DESTDIR}/var/lib/bunny/.oobe-done" && ! -f /var/lib/bunny/.oobe-done ]]; then
+  put "${DESTDIR}${AUTOSTART_DIR}/bunny-os-setup.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Bunny OS Setup
+Comment=Opens once, on the first login after install
+Exec=${BIN}/bunny-os-setup
+Icon=${LIB}/ui/assets/bunny.svg
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-after=panel
+EOF
+  info "autostart: bunny-os-setup.desktop (setup still pending)"
+else
+  rm -f "${DESTDIR}${AUTOSTART_DIR}/bunny-os-setup.desktop" 2>/dev/null || true
+  info "setup finished; wizard autostart cleared"
+fi
+
+# Live session: bring the dock up now, not just on the next login. Skipped in
+# DESTDIR staging mode, and never touched while Game Mode (gamescope) is live.
+if [[ -z "${DESTDIR}" && -x "${BIN}/bunny-taskbar" ]]; then
+  while IFS='|' read -r user uid; do
+    [[ -n "$user" && -n "$uid" ]] || continue
+    rtd="/run/user/${uid}"
+    [[ -d "$rtd" ]] || continue
+    if command -v pgrep >/dev/null 2>&1 && pgrep -u "$user" -x gamescope >/dev/null 2>&1; then
+      info "Game Mode live for ${user}; the dock waits for Desktop Mode"
+      continue
+    fi
+    if runuser -u "$user" -- env "XDG_RUNTIME_DIR=${rtd}" sh -c \
+        "setsid '\${BIN}/bunny-taskbar' >/dev/null 2>&1 &" >/dev/null 2>&1; then
+      info "dock launched live for ${user}"
+    else
+      info "live launch skipped for ${user}; the dock starts on next Desktop Mode login"
+    fi
+  done < <(awk -F: '($3>=1000){print $1"|"$3}' /etc/passwd)
+fi
+exit 0
