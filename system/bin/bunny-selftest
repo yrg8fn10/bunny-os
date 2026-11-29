@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  bunny-selftest - the boot self-test.
+#
+#  One quiet pass at every boot: is the Game Mode theme in place and enabled
+#  for CSS Loader, is the taskbar/overlay wired, is Serena's voice pack
+#  loadable, is the brain present. Report-only: it fixes nothing, it writes
+#  /var/lib/bunny/os/selftest.json and prints one line per check so the
+#  result is readable in the journal and in the updater log.
+# =============================================================================
+set -u
+
+OUT="/var/lib/bunny/os/selftest.json"
+mkdir -p "$(dirname "$OUT")" 2>/dev/null || OUT="/tmp/bunny-selftest.json"
+
+pass=0 fail=0 warn=0
+ROWS=()
+
+row() { # name status detail
+  ROWS+=("$1|$2|$3")
+  case "$2" in
+    PASS) pass=$((pass+1)); printf '[selftest] PASS %s - %s\n' "$1" "$3" ;;
+    FAIL) fail=$((fail+1)); printf '[selftest] FAIL %s - %s\n' "$1" "$3" ;;
+    *)    warn=$((warn+1)); printf '[selftest] WARN %s - %s\n' "$1" "$3" ;;
+  esac
+}
+
+# the deck user's home (first human account)
+DECK_HOME=""
+while IFS=: read -r _ _ uid _ _ home _; do
+  if [[ "$uid" -ge 1000 && "$home" == /home/* ]]; then DECK_HOME="$home"; break; fi
+done < /etc/passwd
+
+HB="${DECK_HOME:-/home/deck}/homebrew"
+OPT="/opt/bunbun"
+
+if [[ -n "$DECK_HOME" ]]; then
+  if [[ -x "$HB/services/PluginLoader" && -d "$HB/plugins/SDH-CssLoader" ]]; then
+    row cssloader PASS "CSS Loader plugin installed"
+  else
+    row cssloader FAIL "Decky PluginLoader or the CSS Loader plugin is missing under $HB"
+  fi
+  if [[ -f "$HB/themes/bunny-cute/theme.json" && -f "$HB/themes/bunny-cute/shared.css" ]]; then
+    row theme PASS "bunny-cute theme files present"
+    cfg="$HB/themes/bunny-cute/config_USER.json"
+    active="no"
+    if [[ -f "$cfg" ]]; then
+      active="$(python3 -c 'import json,sys; print("yes" if json.load(open(sys.argv[1])).get("active") else "no")' "$cfg" 2>/dev/null || echo no)"
+    fi
+    if [[ "$active" == "yes" ]]; then
+      row theme_enabled PASS "CSS Loader config marks the theme active"
+    else
+      row theme_enabled FAIL "theme present but not enabled (no active config_USER.json)"
+    fi
+  else
+    row theme FAIL "bunny-cute theme files missing from $HB/themes"
+    row theme_enabled WARN "skipped: theme files absent"
+  fi
+else
+  row decky FAIL "no human user account found; theme checks skipped"
+fi
+
+taskbar_bin=""
+for cand in /usr/local/bin/bunny-taskbar /usr/bin/bunny-taskbar; do
+  [[ -x "$cand" ]] && { taskbar_bin="$cand"; break; }
+done
+if [[ -f /etc/xdg/autostart/bunny-taskbar.desktop && -n "$taskbar_bin" ]]; then
+  row taskbar PASS "taskbar autostart wired and the dock binary present ($taskbar_bin)"
+else
+  row taskbar FAIL "taskbar autostart or the dock binary is missing"
+fi
+
+bunhud_unit=""
+for cand in /usr/local/lib/systemd/user/bunny-bunhud.service /usr/lib/systemd/user/bunny-bunhud.service; do
+  [[ -f "$cand" ]] && { bunhud_unit="$cand"; break; }
+done
+if [[ -n "$bunhud_unit" ]]; then
+  if [[ -e /etc/systemd/user/default.target.wants/bunny-bunhud.service ]]; then
+    row overlay PASS "Bun Bun overlay unit installed and enabled"
+  else
+    row overlay FAIL "overlay unit installed but not enabled"
+  fi
+else
+  row overlay FAIL "Bun Bun overlay unit missing"
+fi
+
+voice_onnx=""
+for cand in /usr/local/lib/bunny/voice/bunny-default.onnx "$OPT/voice/bunny-default.onnx"; do
+  [[ -s "$cand" ]] && { voice_onnx="$cand"; break; }
+done
+if [[ -n "$voice_onnx" ]]; then
+  row voice PASS "Serena voice pack present ($voice_onnx)"
+else
+  row voice FAIL "bunny-default.onnx missing from /usr/local/lib/bunny/voice and $OPT/voice"
+fi
+
+qwen_engine=""
+for cand in /usr/local/lib/bunny/qwentts/qwen-tts "$OPT/qwentts/qwen-tts"; do
+  [[ -x "$cand" ]] && { qwen_engine="$cand"; break; }
+done
+models="/usr/local/share/bunbun/models/qwen-talker-0.6b-customvoice-Q4_K_M.gguf"
+[[ -s "$models" ]] || models=""
+if [[ -n "$qwen_engine" && -n "$models" ]]; then
+  row qwen PASS "Qwen speech engine and the Serena model are in place"
+elif [[ -n "$qwen_engine" ]]; then
+  row qwen FAIL "engine present but the Serena model files missing from /usr/local/share/bunbun/models"
+elif [[ -n "$models" ]]; then
+  row qwen FAIL "Serena model present but the Qwen engine missing"
+else
+  row qwen FAIL "Qwen speech engine and models missing (Bun Bun would be silent)"
+fi
+
+if [[ -f "$OPT/bunbun/service.py" ]]; then
+  row brain PASS "MAM brain present"
+else
+  row brain FAIL "the brain files are missing under $OPT/bunbun"
+fi
+
+python3 - "$OUT" "${ROWS[@]}" <<'PY'
+import json, sys, time
+out = sys.argv[1]
+rows = [dict(zip(("check", "status", "detail"), r.split("|", 2))) for r in sys.argv[2:]]
+json.dump({"checked_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+           "results": rows}, open(out, "w"), indent=1)
+PY
+printf '[selftest] %d passed, %d failed, %d warned; details in %s\n' "$pass" "$fail" "$warn" "$OUT"
+exit 0

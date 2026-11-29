@@ -337,6 +337,7 @@ def install_extras(top):
                             os.chown(os.path.join(root, f), deck.pw_uid, deck.pw_gid)
                     except Exception:
                         pass
+                _enable_cssloader_theme(home_dest, deck)
                 log("Game Mode theme refreshed; restart Steam to see it")
             except Exception as e:
                 log("Game Mode theme copy failed: %r" % e)
@@ -347,7 +348,219 @@ def install_extras(top):
         except Exception:
             log("theme system mirror skipped (read-only /usr); home copy is live")
 
+UPDATER_REVISION = 2
+SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
+
+SELTEST_UNIT = """[Unit]
+Description=Bunny OS boot self-test (Game Mode theme, taskbar, overlay, Serena voice)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=%(bin)s/bunny-selftest
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+def _enable_cssloader_theme(home_dest, deck):
+    """CSS Loader only applies a theme whose config marks it active, and that
+    config lives inside the theme folder (config_USER.json). Write it once on
+    enable; any later toggle the user makes in CSS Loader is left alone."""
+    cfg = os.path.join(home_dest, "config_USER.json")
+    if os.path.exists(cfg):
+        return
+    try:
+        with open(cfg, "w") as f:
+            json.dump({"active": True}, f)
+            f.write("\n")
+        if deck is not None:
+            os.chown(cfg, deck.pw_uid, deck.pw_gid)
+        log("Game Mode theme enabled by default (CSS Loader)")
+    except Exception as e:
+        log("theme enable write failed: %r" % e)
+
+
+def wiring_marker_path(state_dir):
+    return os.path.join(state_dir, "wiring-state.json")
+
+
+def write_wiring_marker(version, state_dir):
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        with open(wiring_marker_path(state_dir), "w") as f:
+            json.dump({"wired_version": version,
+                       "wired_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+                      f, indent=2, sort_keys=True)
+            f.write("\n")
+    except Exception as e:
+        log("wiring marker write failed: %r" % e)
+
+
+def wiring_current(version, state_dir):
+    data = read_json(wiring_marker_path(state_dir), {}) or {}
+    return bool(version) and data.get("wired_version") == version
+
+
+def find_staged_tree(state_dir, version):
+    """The extracted payload from the last apply, if it is still on disk."""
+    stage_root = os.path.join(state_dir, "stage")
+    if not version or not os.path.isdir(stage_root):
+        return None
+    for name in sorted(os.listdir(stage_root)):
+        top = os.path.join(stage_root, name)
+        try:
+            with open(os.path.join(top, "VERSION"), encoding="utf-8") as f:
+                if f.read().strip() == version:
+                    return top
+        except Exception:
+            continue
+    return None
+
+
+def run_selftest(args):
+    """Run the boot self-test and surface its verdict in this log."""
+    for cand in (os.path.join(args.bin_dir, "bunny-selftest"),
+                 os.path.join(args.opt_dir, "bin", "bunny-selftest")):
+        if os.path.isfile(cand):
+            try:
+                proc = subprocess.run([cand], capture_output=True, text=True, timeout=120)
+                for line in (proc.stdout or "").splitlines() + (proc.stderr or "").splitlines():
+                    if line.strip():
+                        log(line.strip())
+                return
+            except Exception as e:
+                log("self-test run failed: %r" % e)
+    log("self-test not installed yet; it lands with the next payload apply")
+
+
+def wiring_can_heal(cur, args):
+    """True when enough wiring files are on disk to heal without a download."""
+    top = find_staged_tree(args.state_dir, cur)
+    if top is not None and os.path.isfile(os.path.join(top, "bin", "bunny-rewire")):
+        return True
+    if os.path.isfile(os.path.join(args.bin_dir, "bunny-rewire")):
+        return True
+    return False
+
+
+def heal_wiring(cur, args):
+    """Re-run the desktop wiring and the theme enable from files already on
+    disk. This heals a Deck whose last apply ran an older updater that never
+    did the wiring step, without downloading the payload again."""
+    log("wiring heal: theme enable + desktop wiring for %s" % (cur or "unknown"))
+    top = find_staged_tree(args.state_dir, cur)
+    deck = None
+    try:
+        deck = pwd.getpwnam("deck")
+    except KeyError:
+        pass
+    did = False
+    # 1. the Game Mode theme + its enable flag
+    if deck is None:
+        log("wiring heal: no deck user on this system; theme skipped")
+    else:
+        home_dest = os.path.join(deck.pw_dir, "homebrew", "themes", "bunny-cute")
+        theme_srcs = []
+        if top is not None:
+            theme_srcs.append(os.path.join(top, "decky-theme", "bunny-cute"))
+        theme_srcs.append("/usr/share/bunny-os/decky-theme/bunny-cute")
+        placed = False
+        for src in theme_srcs:
+            if os.path.isdir(src):
+                try:
+                    os.makedirs(home_dest, exist_ok=True)
+                    shutil.copytree(src, home_dest, dirs_exist_ok=True)
+                    for r, d, fs in os.walk(home_dest):
+                        os.chown(r, deck.pw_uid, deck.pw_gid)
+                        for fn in fs:
+                            os.chown(os.path.join(r, fn), deck.pw_uid, deck.pw_gid)
+                    _enable_cssloader_theme(home_dest, deck)
+                    log("wiring heal: Game Mode theme placed and enabled")
+                    placed = True
+                except Exception as e:
+                    log("wiring heal: theme copy failed: %r" % e)
+                break
+        if not placed and os.path.isfile(os.path.join(home_dest, "theme.json")):
+            _enable_cssloader_theme(home_dest, deck)
+            log("wiring heal: theme already on disk; enabled it for CSS Loader")
+            placed = True
+        if not placed:
+            log("wiring heal: no theme files on disk; run 'bunny-upgrade --force' once to re-pull them")
+        did = did or placed
+    # 2. the desktop wiring (taskbar autostart + the overlay unit)
+    bin_rewire = os.path.join(args.bin_dir, "bunny-rewire")
+    rewire_cands = []
+    if top is not None:
+        rewire_cands.append(os.path.join(top, "bin", "bunny-rewire"))
+    rewire_cands.append(bin_rewire)
+    ran_rewire = False
+    for src in rewire_cands:
+        if os.path.isfile(src):
+            try:
+                if os.path.abspath(src) != os.path.abspath(bin_rewire):
+                    os.makedirs(args.bin_dir, exist_ok=True)
+                    shutil.copy2(src, bin_rewire)
+                    os.chmod(bin_rewire, 0o755)
+                proc = subprocess.run([bin_rewire], capture_output=True, text=True, timeout=120)
+                for line in (proc.stdout or "").splitlines() + (proc.stderr or "").splitlines():
+                    if line.strip():
+                        log(line.strip())
+                ran_rewire = True
+                break
+            except Exception as e:
+                log("wiring heal: rewire run failed: %r" % e)
+    if not ran_rewire:
+        log("wiring heal: no bunny-rewire on disk; the taskbar wiring needs the next full update")
+    did = did or ran_rewire
+    # 3. verdict
+    run_selftest(args)
+    if did:
+        write_wiring_marker(cur, args.state_dir)
+        log("wiring heal complete for %s" % (cur or "unknown"))
+
+
+def self_refresh():
+    """Fetch the newest copy of this updater from the channel and restart
+    under it, so updater fixes also reach direct 'bunny-upgrade' runs.
+    Only a copy whose revision is not older than this one is accepted."""
+    if os.environ.get("BUNNY_NO_SELF_UPDATE") == "1":
+        return
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    try:
+        raw = fetch(SELF_URL)
+    except Exception:
+        return
+    try:
+        match = re.search(r"^UPDATER_REVISION\s*=\s*(\d+)", raw.decode("utf-8", "replace"), re.M)
+        theirs = int(match.group(1)) if match else 0
+    except Exception:
+        return
+    if theirs < UPDATER_REVISION:
+        return
+    me = os.path.abspath(__file__)
+    try:
+        with open(me, "rb") as f:
+            if f.read() == raw:
+                return
+    except OSError:
+        return
+    tmp = me + ".new"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(raw)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, me)
+    except OSError:
+        return
+    log("updater refreshed from the channel; restarting under the new copy")
+    os.execv(sys.executable, [sys.executable, me] + sys.argv[1:])
+
+
 def main():
+    self_refresh()
     ap = argparse.ArgumentParser(description="Bun Bun payload self-updater")
     ap.add_argument("--check", action="store_true", help="report only, change nothing")
     ap.add_argument("--yes", action="store_true", help="apply without prompting (timer mode)")
@@ -393,8 +606,19 @@ def main():
     except ValueError:
         newer = version != cur
     if not newer and not args.force:
-        log("up to date (%s)" % (cur or "unknown"))
-        return 0
+        agent_missing = not os.path.isfile(
+            os.path.join(args.opt_dir, "bunbun", "service.py"))
+        if agent_missing:
+            log("marker says %s but the Bun Bun files are missing; applying the payload again"
+                % (cur or "unknown"))
+        else:
+            log("up to date (%s)" % (cur or "unknown"))
+            if args.check or wiring_current(cur, args.state_dir):
+                return 0
+            if wiring_can_heal(cur, args):
+                heal_wiring(cur, args)
+                return 0
+            log("the wiring files are missing on disk; re-applying the payload to restore them")
     if args.check:
         log("update available: %s -> %s" % (cur or "unknown", version))
         return 0
@@ -503,6 +727,24 @@ def main():
         except Exception as e:
             log("desktop theme helper update skipped: %r" % e)
 
+    # Boot self-test: ships in the payload, lands next to the other helpers,
+    # and runs once at every boot so a missing theme or overlay is caught.
+    selftest_src = os.path.join(top, "bin", "bunny-selftest")
+    if os.path.isfile(selftest_src):
+        try:
+            os.makedirs(args.bin_dir, exist_ok=True)
+            selftest_dst = os.path.join(args.bin_dir, "bunny-selftest")
+            shutil.copy2(selftest_src, selftest_dst)
+            os.chmod(selftest_dst, 0o755)
+            with open("/etc/systemd/system/bunny-selftest.service", "w") as f:
+                f.write(SELTEST_UNIT % {"bin": args.bin_dir})
+            subprocess.run(["systemctl", "daemon-reload"], capture_output=True)
+            subprocess.run(["systemctl", "enable", "bunny-selftest.service"],
+                           capture_output=True)
+            log("boot self-test installed")
+        except Exception as e:
+            log("boot self-test install skipped: %r" % e)
+
     # bunhud runtime wheels land next to the code, importable from /opt.
     if not args.no_pylibs:
         wheel_dir = os.path.join(args.opt_dir, "tools", "bunhud", "wheels")
@@ -568,7 +810,10 @@ def main():
                        "installed_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, f,
                       indent=2, sort_keys=True)
             f.write("\n")
-        log("Bun Bun is now on %s" % version)
+        write_wiring_marker(version, args.state_dir)
+        run_selftest(args)
+        log("Bun Bun is now on %s; files on disk replaced (the same work 'bunny-upgrade' does)"
+            % version)
     return 0 if ok else 1
 
 

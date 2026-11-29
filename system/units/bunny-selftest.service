@@ -1,0 +1,11 @@
+[Unit]
+Description=Bunny OS boot self-test (Game Mode theme, taskbar, overlay, Serena voice)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/bunny-selftest
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

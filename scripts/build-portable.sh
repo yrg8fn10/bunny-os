@@ -53,7 +53,7 @@ safe_rmrf "${STAGE}"
 mkdir -p "${STAGE}/bin" "${STAGE}/ui" "${STAGE}/docs"
 
 # --- binaries ----------------------------------------------------------------
-for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-rewire bunny-boot-jingle bunny-upgrade; do
+for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest; do
   src="${ROOT}/system/bin/${tool}"
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"
@@ -308,6 +308,13 @@ if grep -rIl '@VERSION@\|@CHANNEL@\|@BUILD_ID@' "${STAGE}" 2>/dev/null | grep -q
   grep -rIl '@VERSION@\|@CHANNEL@\|@BUILD_ID@' "${STAGE}" >&2 || true
   die "unrendered token in the portable payload"
 fi
+
+# payload completeness: check the files, not just the manifest
+for _f in bin/bunny-taskbar bin/bunny-rewire bin/bunny-selftest bin/bunny-upgrade \
+          decky-theme/bunny-cute/theme.json decky-theme/bunny-cute/shared.css \
+          agent/bunbun/service.py; do
+  [[ -e "${STAGE}/${_f}" ]] || die "payload is missing ${_f}"
+done
 
 log_info "payload  ${STAGE}"
 
