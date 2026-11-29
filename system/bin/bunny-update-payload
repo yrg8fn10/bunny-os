@@ -348,7 +348,7 @@ def install_extras(top):
         except Exception:
             log("theme system mirror skipped (read-only /usr); home copy is live")
 
-UPDATER_REVISION = 2
+UPDATER_REVISION = 3
 SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
 
 SELTEST_UNIT = """[Unit]
@@ -613,10 +613,13 @@ def main():
                 % (cur or "unknown"))
         else:
             log("up to date (%s)" % (cur or "unknown"))
-            if args.check or wiring_current(cur, args.state_dir):
+            if wiring_current(cur, args.state_dir):
                 return 0
             if wiring_can_heal(cur, args):
                 heal_wiring(cur, args)
+                return 0
+            if args.check:
+                log("the wiring files are missing on disk; run 'Update now' (or 'bunny-upgrade --force') to restore them")
                 return 0
             log("the wiring files are missing on disk; re-applying the payload to restore them")
     if args.check:
