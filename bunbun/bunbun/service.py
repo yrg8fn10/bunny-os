@@ -49,6 +49,7 @@ from .emotion import MoodEngine
 from .audio.mic import MicCapture, build_stt
 from .audio.router import AudioRouter
 from .tts import TTSPipeline
+from .tts.clips import bake_if_missing
 
 LOG = logging.getLogger("bunbun")
 MAX_BODY = 128 * 1024
@@ -80,7 +81,8 @@ class AgentService:
         self.library = LibraryManager()
         self.tts = TTSPipeline(
             config,
-            on_spoken=lambda text: self.bus.publish("bunbun.spoken", {"text": text}),
+            on_spoken=lambda text, meta=None: self.bus.publish(
+                "bunbun.spoken", {"text": text, **(meta or {})}),
             voice_params=self.mood.voice_params,
         )
 
@@ -135,6 +137,12 @@ class AgentService:
     def start(self) -> None:
         if self.config.voice_enabled:
             self.tts.start()
+            if not self.tts.clips.available():
+                # A Deck without the tier-0 bank bakes her own in the
+                # background on first boot: placeholders, her voice,
+                # nothing recorded by anyone.
+                threading.Thread(target=self._bake_clips,
+                                 name="bunbun-bake", daemon=True).start()
         self.watcher.start()
         for thread in self._threads:
             thread.start()
@@ -148,6 +156,13 @@ class AgentService:
         self.tts.close()
         self.engine.close()
         self.bus.publish("agent.stopped", {})
+
+    def _bake_clips(self) -> None:
+        try:
+            if bake_if_missing(self.config, log=LOG.info):
+                self.tts.clips.refresh()
+        except Exception:
+            LOG.exception("tier-0 bake failed")
 
     # -- background --------------------------------------------------------
     def _event_loop(self) -> None:
@@ -240,10 +255,13 @@ class AgentService:
         outcome = self.engine.request_hint(allow_secret=secret)
         return outcome.to_dict() if outcome else None
 
-    def say(self, text: str) -> dict[str, Any]:
+    def say(self, text: str, emotion: str | None = None,
+            intensity: int | None = None) -> dict[str, Any]:
         if not text.strip():
             raise ValueError("text is required")
-        return {"spoken": self.engine.say(text), "text": self.persona.sanitize(text)}
+        return {"spoken": self.engine.say(text, emotion=emotion,
+                                          intensity=intensity),
+                "text": self.persona.sanitize(text)}
 
     def join(self, payload: dict[str, Any]) -> dict[str, Any]:
         invite = JoinInvite.from_dict(payload.get("invite") or payload)
@@ -372,7 +390,9 @@ class ApiHandler(BaseHTTPRequestHandler):
             elif route == "/v1/tick":
                 self._json(200, {"outcomes": svc.tick(body or None)})
             elif route == "/v1/say":
-                self._json(200, svc.say(str(body.get("text", ""))))
+                self._json(200, svc.say(str(body.get("text", "")),
+                                        emotion=body.get("emotion"),
+                                        intensity=body.get("intensity")))
             elif route == "/v1/command":
                 text = str(body.get("text", ""))
                 if not text.strip():

@@ -18,6 +18,10 @@
 export function createCompanion() {
   return {
     setScreen() {},
-    react() {},
+    // Emotion tags ride the bus events to bunhud, the native presence
+    // layer, which animates her body with her voice. This stub keeps
+    // the panel's own calls harmless; the face stays native, never a
+    // web page.
+    react(_payload) {},
   };
 }

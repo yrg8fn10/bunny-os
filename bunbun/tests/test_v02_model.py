@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from bunbun import config as cfgmod
+from bunbun.config import PACKAGE_DATA
 from bunbun.mam.conversation import (ConversationEngine, LocalBrain,
                                      build_brain, persona_pools)
 
@@ -143,7 +144,7 @@ class CuriousFlavor(unittest.TestCase):
 class PersonaPools(unittest.TestCase):
     def test_chat_curious_is_expected_and_shipped(self):
         self.assertIn("chat_curious", persona_pools())
-        shipped = json.loads(Path("bunbun/data/persona.json").read_text("utf-8"))
+        shipped = json.loads((PACKAGE_DATA / "persona.json").read_text("utf-8"))
         self.assertIn("chat_curious", shipped)
         self.assertTrue(shipped["chat_curious"])
 

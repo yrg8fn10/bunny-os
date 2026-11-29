@@ -24,7 +24,7 @@ class _Yes(NullBackend):
     def available(self):
         return True
 
-    def synthesize(self, text, out):
+    def synthesize(self, text, out, instruct=None):
         out.write_bytes(b"RIFF")
         return True
 

@@ -1,0 +1,90 @@
+{
+  "clips": {
+    "almost": {
+      "files": [
+        "clips/almost_002.wav",
+        "clips/almost_003.wav"
+      ],
+      "text": "You almost had it!"
+    },
+    "aww": {
+      "files": [
+        "clips/aww_014.wav",
+        "clips/aww_015.wav"
+      ],
+      "text": "Aww..."
+    },
+    "gasp": {
+      "files": [
+        "clips/gasp_008.wav",
+        "clips/gasp_009.wav"
+      ],
+      "text": "Huh!"
+    },
+    "giggle": {
+      "files": [
+        "clips/giggle_010.wav",
+        "clips/giggle_011.wav"
+      ],
+      "text": "Hee hee!"
+    },
+    "hmm": {
+      "files": [
+        "clips/hmm_006.wav",
+        "clips/hmm_007.wav"
+      ],
+      "text": "Hm?"
+    },
+    "hum": {
+      "files": [
+        "clips/hum_020.wav",
+        "clips/hum_021.wav"
+      ],
+      "text": "Hm hm hm~"
+    },
+    "nice": {
+      "files": [
+        "clips/nice_018.wav",
+        "clips/nice_019.wav"
+      ],
+      "text": "Nice one!"
+    },
+    "okay": {
+      "files": [
+        "clips/okay_022.wav",
+        "clips/okay_023.wav"
+      ],
+      "text": "Okay!"
+    },
+    "ooh": {
+      "files": [
+        "clips/ooh_004.wav",
+        "clips/ooh_005.wav"
+      ],
+      "text": "Ooh!"
+    },
+    "uh_oh": {
+      "files": [
+        "clips/uh_oh_000.wav",
+        "clips/uh_oh_001.wav"
+      ],
+      "text": "Uh oh!"
+    },
+    "wow": {
+      "files": [
+        "clips/wow_016.wav",
+        "clips/wow_017.wav"
+      ],
+      "text": "Wow!"
+    },
+    "yes": {
+      "files": [
+        "clips/yes_012.wav",
+        "clips/yes_013.wav"
+      ],
+      "text": "Yes!"
+    }
+  },
+  "instruct": "cheerful playful little kid",
+  "version": 1
+}

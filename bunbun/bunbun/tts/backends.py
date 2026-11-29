@@ -39,7 +39,8 @@ class Backend:
     def available(self) -> bool:  # pragma: no cover - trivial
         return False
 
-    def synthesize(self, text: str, out: Path) -> bool:  # pragma: no cover
+    def synthesize(self, text: str, out: Path,
+                   instruct: str | None = None) -> bool:  # pragma: no cover
         return False
 
 
@@ -65,7 +66,8 @@ class PiperBackend(Backend):
         return bool(self.model and self.model.is_file()
                     and self.binary and shutil.which(self.binary))
 
-    def synthesize(self, text: str, out: Path) -> bool:
+    def synthesize(self, text: str, out: Path,
+                   instruct: str | None = None) -> bool:
         if not self.available():
             return False
         assert self.model is not None
@@ -105,7 +107,8 @@ class EspeakBackend(Backend):
     def available(self) -> bool:
         return bool(shutil.which(self.binary))
 
-    def synthesize(self, text: str, out: Path) -> bool:
+    def synthesize(self, text: str, out: Path,
+                   instruct: str | None = None) -> bool:
         if not self.available():
             return False
         try:
@@ -162,7 +165,8 @@ class VoiceBankBackend(Backend):
     def available(self) -> bool:
         return bool(self._load())
 
-    def synthesize(self, text: str, out: Path) -> bool:
+    def synthesize(self, text: str, out: Path,
+                   instruct: str | None = None) -> bool:
         clip = self._load().get(self.normalize(text or ""))
         if clip is None:
             return False
@@ -259,12 +263,13 @@ class QwenTTSBackend(Backend):
         else:
             self.instruct = self.INSTRUCT_DEFAULT
 
-    def synthesize(self, text: str, out: Path) -> bool:
+    def synthesize(self, text: str, out: Path,
+                   instruct: str | None = None) -> bool:
         if not self.available():
             return False
         binary = self._find_binary()
         cmd = [binary, "--speaker", self.speaker, "--lang", self.lang,
-               "--instruct", self.instruct, "--max-new", str(self.max_new),
+               "--instruct", instruct or self.instruct, "--max-new", str(self.max_new),
                "--codec-chunk-dur", str(self.codec_chunk), "-o", str(out)]
         try:
             proc = subprocess.run(
@@ -298,9 +303,10 @@ class ChainBackend(Backend):
             if callable(setter):
                 setter(**params)
 
-    def synthesize(self, text: str, out: Path) -> bool:
+    def synthesize(self, text: str, out: Path,
+                   instruct: str | None = None) -> bool:
         for backend in self.backends:
-            if backend.available() and backend.synthesize(text, out):
+            if backend.available() and backend.synthesize(text, out, instruct=instruct):
                 return True
         return False
 
@@ -324,7 +330,8 @@ class NullBackend(Backend):
     def available(self) -> bool:
         return True
 
-    def synthesize(self, text: str, out: Path) -> bool:
+    def synthesize(self, text: str, out: Path,
+                   instruct: str | None = None) -> bool:
         return False
 
 

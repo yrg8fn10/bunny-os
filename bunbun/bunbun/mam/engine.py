@@ -16,7 +16,9 @@ from ..hints import Hint, HintLibrary
 from ..memory import Memory
 from ..persona import Persona
 from ..emotion import MoodEngine
+from ..express import pick_emotion
 from ..intents import parse_command
+from ..perception.feel import FeelDetector
 from .conversation import ConversationEngine, build_brain
 from .policy import Decision, GameContext, Kind, PolicyEngine, Proposal, SettingsView
 
@@ -38,6 +40,10 @@ class GameState:
     secret_nearby: str | None = None
     boss_fight: bool = False
     mood: str = "neutral"       # neutral|excited|tense|frustrated|victory
+    input_idle_seconds: float = 0.0
+    button_mash: bool = False
+    menu_focus_seconds: int = 0
+    player_text: str = ""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "GameState":
@@ -108,6 +114,7 @@ class MAMEngine:
         self.clock = clock
         self.rng = rng or random.Random()
         self.mood = mood or MoodEngine(clock=clock, rng=rng)
+        self.feel = FeelDetector(clock=clock)
         self.library = library
         self.launcher = launcher or (lambda game: False)
         self.state = GameState()
@@ -143,7 +150,9 @@ class MAMEngine:
                 "multiplayer": new_state.multiplayer,
             })
             greeting = self.persona.greet()
-            outcomes.append(self._speak(greeting, Kind.SPEAK, dedupe="greeting:" + new_state.game_id))
+            outcomes.append(self._speak(greeting, Kind.SPEAK,
+                                        dedupe="greeting:" + new_state.game_id,
+                                        emotion="playful", intensity=2))
             self._remember("game.started", new_state.to_dict(), new_state.game_id)
             self.mood.apply_event("game.started")
 
@@ -170,6 +179,8 @@ class MAMEngine:
         settings = self.settings()
         state = self.state
         proposals: list[Proposal] = []
+        self.feel.observe_state(state, now=now)
+        feel = self.feel.verdict(state, now=now)
 
         if not state.game_id:
             return []
@@ -216,11 +227,46 @@ class MAMEngine:
                     dedupe_key=f"stuck:{state.game_id}:{state.stuck_seconds // 120}",
                 ))
 
-        # 4. Frustration watch: suggest a break before a solution.
-        if state.deaths_recent >= 3 or state.mood == "frustrated":
+        # 4. Feeling watch: the detector decides how she shows up. High
+        # confidence frustration means calm company and the smallest hint
+        # first, never the same hint twice; low confidence means a gentle
+        # ask, not a lecture.
+        if feel.mode == "calm_help":
+            proposals.append(Proposal(
+                kind=Kind.SPEAK, text=self.persona.line("calm_help"), priority=66,
+                dedupe_key=f"calm:{state.game_id}:{int(now) // 120}",
+                meta={"emotion": "gentle", "intensity": 2, "feel": feel.to_dict()},
+            ))
+            if state.deaths_recent >= 3:
+                proposals.append(Proposal(
+                    kind=Kind.SPEAK, text=self.persona.break_time(), priority=65,
+                    dedupe_key=f"break:{state.game_id}:{state.deaths_recent}",
+                    meta={"emotion": "gentle", "intensity": 2},
+                ))
+        elif feel.mode == "gentle_ask":
+            proposals.append(Proposal(
+                kind=Kind.SPEAK, text=self.persona.line("gentle_ask"), priority=45,
+                dedupe_key=f"ask:{state.game_id}:{int(now) // 180}",
+                meta={"emotion": "playful", "intensity": 1, "feel": feel.to_dict()},
+            ))
+        elif feel.mode == "wind_down":
+            proposals.append(Proposal(
+                kind=Kind.SPEAK, text=self.persona.line("wind_down"), priority=40,
+                dedupe_key=f"winddown:{state.game_id}:{int(now) // 600}",
+                meta={"emotion": "sleepy", "intensity": 2, "feel": feel.to_dict()},
+            ))
+        elif feel.state == "proud" and feel.confidence >= 0.5:
+            proposals.append(Proposal(
+                kind=Kind.SPEAK, text=self.persona.encourage(), priority=55,
+                dedupe_key=f"proud:{state.game_id}:{int(now) // 120}",
+                meta={"emotion": "proud", "intensity": 2, "feel": feel.to_dict()},
+            ))
+        elif state.mood == "frustrated":
+            # A mood read from a game adapter without detector signals.
             proposals.append(Proposal(
                 kind=Kind.SPEAK, text=self.persona.break_time(), priority=65,
                 dedupe_key=f"break:{state.game_id}:{state.deaths_recent}",
+                meta={"emotion": "gentle", "intensity": 2},
             ))
 
         # 5. Genuine celebration.
@@ -228,6 +274,7 @@ class MAMEngine:
             proposals.append(Proposal(
                 kind=Kind.SPEAK, text=self.persona.celebrate(), priority=80,
                 dedupe_key=f"victory:{state.game_id}:{int(self.clock()) // 10}",
+                meta={"emotion": "excited", "intensity": 3},
             ))
 
         # 6. Occasional commentary, never a stream of chatter.
@@ -235,6 +282,7 @@ class MAMEngine:
             proposals.append(Proposal(
                 kind=Kind.SPEAK, text=self.persona.encourage(), priority=20,
                 dedupe_key=f"cheer:{state.game_id}:{int(self.clock()) // 180}",
+                meta={"emotion": "excited", "intensity": 2},
             ))
 
         outcomes: list[Outcome] = []
@@ -257,6 +305,7 @@ class MAMEngine:
             self._conversation = ConversationEngine(
                 self.persona, build_brain(self.config_ref),
                 facts_provider=self.facts_provider)
+        self.feel.observe_player_text(text)
         reply = self._conversation.reply(text, now=self.clock())
         if not reply:
             return []
@@ -273,6 +322,7 @@ class MAMEngine:
 
     def handle_command(self, text: str) -> list[Outcome]:
         """Interpret one player utterance as a command; [] when not a command."""
+        self.feel.observe_player_text(text)
         command = parse_command(text)
         if command.kind == "unknown":
             return []
@@ -381,31 +431,47 @@ class MAMEngine:
 
         spoken = False
         if proposal.kind in {Kind.SPEAK, Kind.HINT} and voice_on:
-            spoken = self._voice(proposal.text)
+            spoken = self._voice(proposal.text,
+                                 emotion=proposal.meta.get("emotion"),
+                                 intensity=proposal.meta.get("intensity"))
 
         if proposal.kind is Kind.HINT and proposal.hint_id and self.memory:
             self.memory.mark_hint(proposal.hint_id, self.state.game_id)
             self._remember("hint.shown", {"hint_id": proposal.hint_id},
                            self.state.game_id)
+            self.feel.mark_hint(proposal.text)
 
         return Outcome(
             kind=proposal.kind.value, text=proposal.text, executed=True,
             rule=decision.rule, reason=decision.reason, hint_id=proposal.hint_id,
-            extra={"spoken": spoken},
+            extra={"spoken": spoken, "payload": payload},
         )
 
-    def _speak(self, text: str, kind: Kind, dedupe: str = "") -> Outcome | None:
+    def _speak(self, text: str, kind: Kind, dedupe: str = "",
+               emotion: str | None = None, intensity: int | None = None) -> Outcome | None:
         if not text or self._deduped(Proposal(kind=kind, text=text, dedupe_key=dedupe)):
             return None
-        proposal = Proposal(kind=kind, text=text, dedupe_key=dedupe)
+        meta: dict = {}
+        if emotion:
+            meta["emotion"] = emotion
+            meta["intensity"] = int(intensity or 1)
+        proposal = Proposal(kind=kind, text=text, dedupe_key=dedupe, meta=meta)
         decision = self.policy.evaluate(proposal, self.state.context(), self.settings())
         return self._act(proposal, decision)
 
-    def _voice(self, text: str) -> bool:
+    def _voice(self, text: str, emotion: str | None = None,
+               intensity: int | None = None) -> bool:
         if not text or not self.speaker:
             return False
         try:
-            return bool(self.speaker(text))
+            return bool(self.speaker(text, emotion=emotion, intensity=intensity))
+        except TypeError:
+            # An older speaker contract takes the text only.
+            try:
+                return bool(self.speaker(text))
+            except Exception:
+                self.bus.publish("bunbun.error", {"stage": "tts"})
+                return False
         except Exception:
             self.bus.publish("bunbun.error", {"stage": "tts"})
             return False
@@ -462,10 +528,12 @@ class MAMEngine:
             decision = Decision(True, "player requested", "manual")
         return self._act(proposal, decision)
 
-    def say(self, text: str) -> bool:
+    def say(self, text: str, emotion: str | None = None,
+            intensity: int | None = None) -> bool:
         """Speak a caller-supplied line (already sanitised by the persona)."""
         clean = self.persona.sanitize(text)
-        outcome = self._speak(clean, Kind.SPEAK)
+        outcome = self._speak(clean, Kind.SPEAK, emotion=emotion,
+                              intensity=intensity)
         return bool(outcome and outcome.executed)
 
     def consent(self, action: Kind, granted: bool, note: str = "") -> dict[str, Any]:
@@ -485,6 +553,8 @@ class MAMEngine:
         return {
             "state": self.state.to_dict(),
             "mood": self.mood.to_dict(),
+            "feel": self.feel.verdict(self.state, hour=time.localtime().tm_hour,
+                                      refresh=False).to_dict(),
             "settings": {
                 "enabled": settings.enabled,
                 "voice_enabled": settings.voice_enabled,

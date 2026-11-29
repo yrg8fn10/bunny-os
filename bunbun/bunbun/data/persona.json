@@ -177,6 +177,21 @@
       "Today is {date}!",
       "Marking the calendar: {date}!",
       "Today is {date}, a good day to play!"
+    ],
+    "calm_help": [
+      "Want a smaller hint this time? I can co-pilot.",
+      "Tough spot, huh? Want me to sit with you while you try again?",
+      "Hey, deep breath. I'll give you the tiniest hint, okay?"
+    ],
+    "gentle_ask": [
+      "Hm? Everything okay?",
+      "Tough boss, huh?",
+      "You've gone quiet. Want quiet company, or a hint?"
+    ],
+    "wind_down": [
+      "It's late. I'll keep the music on if you stay.",
+      "Getting sleepy? I can hum with you for a while.",
+      "Rest is a strategy too. I'll be here in the morning."
     ]
   },
   "chat_self": [

@@ -44,8 +44,19 @@ def event_to_command(event) -> dict | None:
     if not mapped:
         return None
     command, field = mapped
-    text = event.get("payload", {}).get(field) if field else None
-    return {"cmd": command, "text": text}
+    payload = event.get("payload", {})
+    text = payload.get(field) if field else None
+    out = {"cmd": command, "text": text}
+    if command == "speak":
+        # pre22: spoken lines carry her feeling so her body can match
+        # her voice (ears perk on the bouncy ones).
+        emotion = payload.get("emotion")
+        if emotion:
+            out["emotion"] = emotion
+        intensity = payload.get("intensity")
+        if intensity:
+            out["intensity"] = intensity
+    return out
 
 
 def parse_sse_line(line: str):

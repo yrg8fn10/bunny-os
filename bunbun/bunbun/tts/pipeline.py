@@ -6,9 +6,11 @@ high-priority line (or the player pressing the overlay) clears the queue.
 """
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import queue
+import random
 import re
 import shutil
 import subprocess
@@ -19,7 +21,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .. import express
 from .backends import Backend, NullBackend, detect
+from .clips import ClipBank
+from . import dsp
 
 LOG = logging.getLogger("bunbun.tts")
 
@@ -35,16 +40,30 @@ class Utterance:
     priority: int
     seq: int
     text: str
+    emotion: str = ""
+    intensity: int = 0
 
 
 class TTSPipeline:
     def __init__(self, config, backend: Backend | None = None,
-                 on_spoken: Callable[[str], None] | None = None,
+                 on_spoken: Callable | None = None,
                  voice_params: Callable[[], dict[str, float]] | None = None,
-                 max_queue: int = 8):
+                 max_queue: int = 8, clips: ClipBank | None = None,
+                 rng: random.Random | None = None):
         self.config = config
         self.backend = backend or detect(config)
         self.on_spoken = on_spoken
+        # on_spoken gained a meta dict (emotion, intensity, clip key) in
+        # pre22; legacy single-argument callbacks keep working.
+        self._meta_spoken = False
+        if on_spoken is not None:
+            try:
+                self._meta_spoken = len(
+                    inspect.signature(on_spoken).parameters) >= 2
+            except (TypeError, ValueError):
+                self._meta_spoken = False
+        self.clips = clips if clips is not None else ClipBank(rng=rng)
+        self.rng = rng or random.Random()
         self.voice_params = voice_params
         self.queue: queue.Queue[Utterance] = queue.Queue(maxsize=max_queue)
         self._seq = 0
@@ -70,7 +89,8 @@ class TTSPipeline:
         self._thread = threading.Thread(target=self._worker, name="bunbun-tts", daemon=True)
         self._thread.start()
 
-    def say(self, text: str, priority: int = 50) -> bool:
+    def say(self, text: str, priority: int = 50, emotion: str | None = None,
+            intensity: int | None = None) -> bool:
         text = (text or "").strip()
         if not text or not self.available:
             return False
@@ -79,7 +99,9 @@ class TTSPipeline:
             return False
         with self._lock:
             self._seq += 1
-            item = Utterance(priority=-int(priority), seq=self._seq, text=text)
+            item = Utterance(priority=-int(priority), seq=self._seq, text=text,
+                             emotion=str(emotion or ""),
+                             intensity=int(intensity or 0))
         try:
             self.queue.put_nowait(item)
         except queue.Full:
@@ -134,8 +156,22 @@ class TTSPipeline:
         text = self._clean_for_speech(item.text)
         if not text:
             return
+        # Tier-0: the little sounds she already knows play instantly, no
+        # synthesis on the critical path. Every play is jittered.
+        if self.clips is not None and self.clips.available():
+            key = self.clips.match(text)
+            if key and self._play_clip(key):
+                self.stats["clips"] = self.stats.get("clips", 0) + 1
+                self._announce(text, item, clip=key)
+                return
         with tempfile.NamedTemporaryFile(dir=self.runtime_dir, suffix=".wav", delete=False) as fh:
             wav = Path(fh.name)
+        raw = wav
+        profile = express.profile(item.emotion, item.intensity) if item.emotion else None
+        instruct = profile["instruct"] if profile else None
+        if profile and (abs(profile["tempo"] - 1.0) > 1e-3 or profile["breath"] > 0.0):
+            with tempfile.NamedTemporaryFile(dir=self.runtime_dir, suffix=".wav", delete=False) as fh:
+                raw = Path(fh.name)
         params = {}
         if self.voice_params:
             try:
@@ -146,18 +182,54 @@ class TTSPipeline:
         if callable(set_params):
             set_params(**params)
         try:
-            if not self.backend.synthesize(text, wav):
+            if not self.backend.synthesize(text, raw, instruct=instruct):
                 self.stats["failed"] += 1
                 return
+            if raw != wav:
+                shaped = dsp.shape(raw, wav, tempo=profile["tempo"],
+                                   breath=profile["breath"])
+                if not shaped:
+                    LOG.debug("dsp post-pass skipped; playing the raw take")
             self._play(wav)
             self.stats["spoken"] += 1
-            if self.on_spoken:
-                try:
-                    self.on_spoken(text)
-                except Exception:
-                    LOG.debug("on_spoken callback failed", exc_info=True)
+            self._announce(text, item)
         finally:
             wav.unlink(missing_ok=True)
+            if raw != wav:
+                raw.unlink(missing_ok=True)
+
+    def _play_clip(self, key: str) -> bool:
+        """Play one tier-0 clip, jittered so no two plays are identical."""
+        picked = self.clips.pick(key)
+        if not picked:
+            return False
+        source, jitter = picked
+        with tempfile.NamedTemporaryFile(dir=self.runtime_dir, suffix=".wav", delete=False) as fh:
+            wav = Path(fh.name)
+        try:
+            if not dsp.shape(source, wav, tempo=jitter):
+                return False
+            self._play(wav)
+            return True
+        finally:
+            wav.unlink(missing_ok=True)
+
+    def _announce(self, text: str, item: Utterance, clip: str | None = None) -> None:
+        if not self.on_spoken:
+            return
+        meta: dict = {}
+        if item.emotion:
+            meta["emotion"] = item.emotion
+            meta["intensity"] = item.intensity
+        if clip:
+            meta["clip"] = clip
+        try:
+            if self._meta_spoken:
+                self.on_spoken(text, meta)
+            else:
+                self.on_spoken(text)
+        except Exception:
+            LOG.debug("on_spoken callback failed", exc_info=True)
 
     def _play(self, wav: Path) -> None:
         volume = float(getattr(self.config, "extra", {}).get("volume", 0.85) or 0.85)

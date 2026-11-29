@@ -460,13 +460,17 @@ class Bunhud:
             self.listening_until = 0.0
             self._dirty = True
 
-    def speak(self, text: str):
+    def speak(self, text: str, emotion: str | None = None):
         """Put her line in a native bubble above her head."""
         text = (text or "").strip()
         if not text:
             return
         self.bubble_text = text[:280]
         self.bubble_until = time.monotonic() + BUBBLE_SECONDS
+        # Feeling shows in the body: a bouncy line perks her ears for a
+        # moment; soft lines stay on the idle face. No new assets needed.
+        if emotion in ("excited", "proud", "playful"):
+            self.start_listening()
         self._dirty = True
 
     def settle_bubble(self):
@@ -542,9 +546,11 @@ class Bunhud:
             except queue.Empty:
                 return
             command = text = None
+            emotion = None
             if isinstance(item, dict):
                 command = item.get("cmd")
                 text = item.get("text")
+                emotion = item.get("emotion")
             else:
                 command = item
             if command == "show":
@@ -558,7 +564,7 @@ class Bunhud:
             elif command == "listen":
                 self.start_listening()
             elif command == "speak":
-                self.speak(text or "")
+                self.speak(text or "", emotion=emotion)
 
     def serve_control(self) -> bool:
         """One line per client: show, hide, say <text>, ping, quit."""
