@@ -218,25 +218,52 @@ def pick_wheels(wheel_dir):
     return out
 
 
-def install_pylibs(wheel_dir, pylibs_dir):
-    wheels = pick_wheels(wheel_dir)
-    if not wheels:
-        log("no matching wheels in payload; leaving existing pylibs alone")
-        return False
-    cmd = [sys.executable, "-m", "pip", "install", "--no-index",
-           "--find-links", wheel_dir, "--target", pylibs_dir,
-           "--upgrade", "--quiet", "pywayland==0.4.19"]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+def pip_available():
+    return subprocess.run([sys.executable, "-m", "pip", "--version"],
+                          capture_output=True, text=True).returncode == 0
+
+
+def verify_pywayland(pylibs_dir):
+    """Prove bunhud can import pywayland from pylibs with this interpreter."""
+    env = dict(os.environ, PYTHONPATH=pylibs_dir)
+    r = subprocess.run([sys.executable, "-c", "import pywayland"],
+                       capture_output=True, text=True, env=env)
     if r.returncode == 0:
+        log("bunhud overlay import verified (pywayland importable from pylibs)")
         return True
-    log("bundled wheels did not fit this python; falling back to PyPI")
+    log("bunhud overlay import FAILED after install: %s"
+        % (r.stderr or r.stdout).strip()[:400])
+    return False
+
+
+def install_pylibs(wheel_dir, pylibs_dir):
+    """Build pylibs from the payload's bundled wheels, else PyPI, then verify."""
+    if not pip_available():
+        log("pylibs cannot install: this python has no pip module; "
+            "bunhud will say so in the journal and exit cleanly")
+        return False
+    wheels = pick_wheels(wheel_dir)
+    if wheels:
+        cmd = [sys.executable, "-m", "pip", "install", "--no-index",
+               "--find-links", wheel_dir, "--target", pylibs_dir,
+               "--upgrade", "--quiet", "pywayland==0.4.19"]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode == 0:
+            log("pylibs built from the bundled wheels")
+            return verify_pywayland(pylibs_dir)
+        log("bundled wheels did not fit this python (%s); falling back to PyPI"
+            % python_abi_tag())
+    else:
+        log("no bundled wheels for this python (%s); installing from PyPI"
+            % python_abi_tag())
     cmd = [sys.executable, "-m", "pip", "install", "--only-binary=:all:",
            "--target", pylibs_dir, "--upgrade", "--quiet", "pywayland==0.4.19"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         log("pylibs install failed: %s" % (r.stderr or r.stdout).strip()[:400])
         return False
-    return True
+    log("pylibs installed from PyPI")
+    return verify_pywayland(pylibs_dir)
 
 
 def desktop_sessions():
@@ -750,9 +777,10 @@ def main():
 
     # bunhud runtime wheels land next to the code, importable from /opt.
     if not args.no_pylibs:
-        wheel_dir = os.path.join(args.opt_dir, "tools", "bunhud", "wheels")
-        if os.path.isdir(wheel_dir):
-            pylibs = os.path.join(args.opt_dir, "tools", "bunhud", "pylibs")
+        bunhud_dir = os.path.join(args.opt_dir, "tools", "bunhud")
+        if os.path.isfile(os.path.join(bunhud_dir, "bunhud.py")):
+            wheel_dir = os.path.join(bunhud_dir, "wheels")
+            pylibs = os.path.join(bunhud_dir, "pylibs")
             if install_pylibs(wheel_dir, pylibs):
                 dropin_dir = os.path.join(args.etc_dir, "..", "systemd", "user",
                                           "bunny-bunhud.service.d")
@@ -762,6 +790,15 @@ def main():
                         f.write("[Service]\nEnvironment=PYTHONPATH=%s\n" % pylibs)
                 except Exception:
                     pass
+                # The overlay may have been switched off during a crash loop;
+                # a verified pylibs build means it is wanted on again.
+                for user, uid in desktop_sessions():
+                    env = "XDG_RUNTIME_DIR=/run/user/%d" % uid
+                    subprocess.run(
+                        ["runuser", "-u", user, "--", "env", env,
+                         "systemctl", "--user", "enable", "bunny-bunhud.service"],
+                        capture_output=True, text=True, timeout=60)
+                log("bunhud service re-enabled for verified pylibs")
 
     # Version metadata and the launcher symlink.
     try:
