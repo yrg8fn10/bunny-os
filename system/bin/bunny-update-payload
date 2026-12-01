@@ -200,7 +200,7 @@ def python_abi_tag():
 
 
 def pick_wheels(wheel_dir):
-    """Wheels installable by the running interpreter (cp-tagged or pure)."""
+    """Wheels installable by the running interpreter (cp-tagged, abi3 or pure)."""
     tag = python_abi_tag()
     out = []
     if not os.path.isdir(wheel_dir):
@@ -212,9 +212,17 @@ def pick_wheels(wheel_dir):
         if len(parts) < 5:
             continue
         abi, plat = parts[3], parts[4]
+        fits = False
         if tag in parts[2] or parts[2] in ("py3", "py2.py3", "py3-none"):
-            if "linux" in plat or "any" in plat or "manylinux" in plat:
-                out.append(os.path.join(wheel_dir, name))
+            fits = True
+        elif abi == "abi3" and parts[2].startswith("cp") and parts[2][:2] == tag[:2]:
+            # an abi3 wheel built for cpXY runs on any newer CPython of that major
+            try:
+                fits = int(tag[2:]) >= int(parts[2][2:])
+            except ValueError:
+                fits = False
+        if fits and ("linux" in plat or "any" in plat or "manylinux" in plat):
+            out.append(os.path.join(wheel_dir, name))
     return out
 
 
@@ -236,28 +244,73 @@ def verify_pywayland(pylibs_dir):
     return False
 
 
-def install_pylibs(wheel_dir, pylibs_dir):
-    """Build pylibs from the payload's bundled wheels, else PyPI, then verify."""
-    if not pip_available():
-        log("pylibs cannot install: this python has no pip module; "
-            "bunhud will say so in the journal and exit cleanly")
+def unpack_wheels(wheels, pylibs_dir):
+    """Unpack wheels straight into pylibs (wheels are prebuilt zips; this is
+    exactly what pip --target would do, minus the pip dependency)."""
+    try:
+        os.makedirs(pylibs_dir, exist_ok=True)
+        import zipfile, shutil
+        for path in wheels:
+            with zipfile.ZipFile(path) as z:
+                z.extractall(pylibs_dir)
+        # Some wheels ship a stub-only directory (type hints, no __init__.py)
+        # that shadows a real compiled module beside it; python would import
+        # the empty namespace and fail.  Remove stub-only dirs that shadow.
+        for root, dirs, _files in os.walk(pylibs_dir):
+            for d in list(dirs):
+                full = os.path.join(root, d)
+                contents = os.listdir(full)
+                if contents and all(x.endswith(".pyi") for x in contents):
+                    if any(x.startswith(d + ".") for x in os.listdir(root)):
+                        shutil.rmtree(full)
+                        log("removed stub dir shadowing module: %s" % d)
+        log("pylibs unpacked directly from %d bundled wheel(s); no pip needed"
+            % len(wheels))
+        return True
+    except Exception as exc:
+        log("direct wheel unpack failed: %s" % exc)
         return False
+
+
+def install_pylibs(wheel_dir, pylibs_dir):
+    """Build pylibs from the payload's bundled wheels, else PyPI, then verify.
+
+    The bundled wheels are tried three ways in order: pip (offline), a direct
+    wheel unpack that needs no pip at all (immutable images may ship a python
+    without pip, and externally-managed markers can block pip entirely), then
+    pip from PyPI.  Every path ends in the same import verify.
+    """
     wheels = pick_wheels(wheel_dir)
     if wheels:
-        cmd = [sys.executable, "-m", "pip", "install", "--no-index",
-               "--find-links", wheel_dir, "--target", pylibs_dir,
-               "--upgrade", "--quiet", "pywayland==0.4.19"]
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode == 0:
-            log("pylibs built from the bundled wheels")
+        if pip_available():
+            cmd = [sys.executable, "-m", "pip", "install", "--no-index",
+                   "--find-links", wheel_dir, "--target", pylibs_dir,
+                   "--upgrade", "--quiet", "--break-system-packages",
+                   "pywayland==0.4.19"]
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode == 0:
+                log("pylibs built from the bundled wheels")
+                return verify_pywayland(pylibs_dir)
+            log("bundled-wheel pip install failed (%s); unpacking the wheels "
+                "directly" % (r.stderr or r.stdout).strip()[:200])
+        else:
+            log("this python has no pip module; unpacking the bundled wheels "
+                "directly")
+        if unpack_wheels(wheels, pylibs_dir):
             return verify_pywayland(pylibs_dir)
         log("bundled wheels did not fit this python (%s); falling back to PyPI"
             % python_abi_tag())
     else:
         log("no bundled wheels for this python (%s); installing from PyPI"
             % python_abi_tag())
+    if not pip_available():
+        log("pylibs cannot install: this python has no pip module and no "
+            "bundled wheels fit it; bunhud will say so in the journal and "
+            "exit cleanly")
+        return False
     cmd = [sys.executable, "-m", "pip", "install", "--only-binary=:all:",
-           "--target", pylibs_dir, "--upgrade", "--quiet", "pywayland==0.4.19"]
+           "--target", pylibs_dir, "--upgrade", "--quiet",
+           "--break-system-packages", "pywayland==0.4.19"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         log("pylibs install failed: %s" % (r.stderr or r.stdout).strip()[:400])
@@ -375,7 +428,7 @@ def install_extras(top):
         except Exception:
             log("theme system mirror skipped (read-only /usr); home copy is live")
 
-UPDATER_REVISION = 3
+UPDATER_REVISION = 4
 SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
 
 SELTEST_UNIT = """[Unit]

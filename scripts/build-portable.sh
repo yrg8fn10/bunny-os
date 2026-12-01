@@ -98,11 +98,14 @@ if command -v pip3 >/dev/null 2>&1; then
       || true
   done
   pip3 download --only-binary=:all: --no-deps --no-cache-dir -q \
-    --python-version 3 --platform any \
     -d "${STAGE}/bunhud/wheels" pycparser >/dev/null 2>&1 || true
-  pip3 download --only-binary=:all: --no-deps --no-cache-dir -q \
-    --python-version 3 --platform manylinux_2_34_x86_64 --abi abi3 \
-    -d "${STAGE}/bunhud/wheels" cffi >/dev/null 2>&1 || true
+  for v in 310 311 312 313 314; do
+    pip3 download --only-binary=:all: --no-deps --no-cache-dir -q \
+      --python-version "${v}" --implementation cp --abi "cp${v}" \
+      --platform manylinux_2_17_x86_64 \
+      -d "${STAGE}/bunhud/wheels" cffi >/dev/null 2>&1 \
+      || true
+  done
   ls "${STAGE}/bunhud/wheels" | head -1 >/dev/null 2>&1 \
     || echo "  ! no wheels bundled; the updater will use PyPI" >&2
 fi
