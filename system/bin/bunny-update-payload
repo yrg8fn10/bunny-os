@@ -897,10 +897,11 @@ def main():
                 shutil.rmtree(vdst)
             elif os.path.lexists(vdst):
                 os.remove(vdst)
-            shutil.copytree(vsrc, vdst)
+            shutil.copytree(vsrc, vdst, ignore_dangling_symlinks=True)
             log("voice pack installed at %s" % vdst)
-        except Exception as e:
-            log("voice update skipped: %r" % e)
+        except Exception:
+            log("voice update skipped installing %s -> %s: %s"
+                % (vsrc, vdst, traceback.format_exc().replace("\n", " | ")))
 
     # The dock, the engine wrappers, and every staged helper: install.sh lays
     # these down once; a channel-upgraded Deck needs them on every payload,
