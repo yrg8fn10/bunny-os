@@ -106,9 +106,40 @@ if command -v pip3 >/dev/null 2>&1; then
       -d "${STAGE}/bunhud/wheels" cffi >/dev/null 2>&1 \
       || true
   done
+  # Pillow rides along for the portable python (bunhud draws its sprites with
+  # it, and the portable python has no system site-packages to lean on).
+  pip3 download --only-binary=:all: --no-deps --no-cache-dir -q \
+    --python-version 312 --implementation cp --abi cp312 \
+    --platform manylinux_2_28_x86_64 \
+    -d "${STAGE}/bunhud/wheels" Pillow==11.3.0 >/dev/null 2>&1 \
+    || true
   ls "${STAGE}/bunhud/wheels" | head -1 >/dev/null 2>&1 \
     || echo "  ! no wheels bundled; the updater will use PyPI" >&2
 fi
+
+# --- the portable python (bunhud's own interpreter) ------------------------------
+# bunhud runs on our own CPython 3.12, shipped in the payload, so a system
+# python upgrade (Fedora 3.15: pywayland publishes no cp315 wheels) can never
+# break the overlay again.  The wheels above already carry cp312 builds.
+mkdir -p "${STAGE}/python"
+PY312_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz"
+PY312_SHA="6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461"
+PY312_CACHE="${BUN_PY312_CACHE:-/workspace/py312-runtime/py312.tar.gz}"
+mkdir -p "$(dirname "${PY312_CACHE}")"
+if [[ ! -f "${PY312_CACHE}" ]]; then
+  curl -fsSL -o "${PY312_CACHE}" "${PY312_URL}" \
+    || die "could not download the portable python runtime"
+fi
+echo "${PY312_SHA}  ${PY312_CACHE}" | sha256sum -c - >/dev/null 2>&1 \
+  || die "portable python runtime checksum mismatch"
+tar -xzf "${PY312_CACHE}" -C "${STAGE}"   # extracts ./python into the stage
+rm -rf "${STAGE}/python/lib/python3.12/test" \
+       "${STAGE}/python/lib/python3.12/idlelib" \
+       "${STAGE}/python/lib/python3.12/tkinter" \
+       "${STAGE}/python/lib/python3.12/turtledemo" \
+       "${STAGE}/python/lib/python3.12/__pycache__" 2>/dev/null || true
+find "${STAGE}/python" -name '*.a' -delete 2>/dev/null || true
+[[ -x "${STAGE}/python/bin/python3" ]] || die "portable python missing bin/python3"
 
 # --- the desktop wallpaper ------------------------------------------------------
 mkdir -p "${STAGE}/wallpaper"
@@ -315,6 +346,7 @@ fi
 # payload completeness: check the files, not just the manifest
 for _f in bin/bunny-taskbar bin/bunny-rewire bin/bunny-selftest bin/bunny-upgrade \
           decky-theme/bunny-cute/theme.json decky-theme/bunny-cute/shared.css \
+          python/bin/python3 \
           agent/bunbun/service.py; do
   [[ -e "${STAGE}/${_f}" ]] || die "payload is missing ${_f}"
 done

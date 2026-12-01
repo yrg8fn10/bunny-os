@@ -199,9 +199,22 @@ def python_abi_tag():
     return impl
 
 
-def pick_wheels(wheel_dir):
-    """Wheels installable by the running interpreter (cp-tagged, abi3 or pure)."""
-    tag = python_abi_tag()
+def bunpython_exe(opt_dir):
+    """A python we ship inside the payload, at <opt_dir>/python/bin/python3.
+
+    Bunhud runs on it when present.  That immunizes the overlay against system
+    python churn: Fedora moved to python 3.15, pywayland publishes no cp315
+    wheel (and its sdist is build-only), so a system-python pylibs build can
+    simply have nothing to install.  Our own python is version-pinned forever.
+    """
+    cand = os.path.join(opt_dir, "python", "bin", "python3")
+    if os.path.isfile(cand) and os.access(cand, os.X_OK):
+        return cand
+    return None
+
+
+def pick_wheels_for(wheel_dir, tag):
+    """Wheels installable by an interpreter with ABI tag `tag`."""
     out = []
     if not os.path.isdir(wheel_dir):
         return out
@@ -226,15 +239,23 @@ def pick_wheels(wheel_dir):
     return out
 
 
+def pick_wheels(wheel_dir):
+    """Wheels installable by the running interpreter (cp-tagged, abi3 or pure)."""
+    return pick_wheels_for(wheel_dir, python_abi_tag())
+
+
 def pip_available():
     return subprocess.run([sys.executable, "-m", "pip", "--version"],
                           capture_output=True, text=True).returncode == 0
 
 
-def verify_pywayland(pylibs_dir):
-    """Prove bunhud can import pywayland from pylibs with this interpreter."""
+def verify_pywayland(pylibs_dir, py_exe=None, need_pil=False):
+    """Prove bunhud can import pywayland (and, on the portable python, Pillow)
+    from pylibs with this interpreter."""
+    py_exe = py_exe or sys.executable
     env = dict(os.environ, PYTHONPATH=pylibs_dir)
-    r = subprocess.run([sys.executable, "-c", "import pywayland"],
+    mods = "import pywayland, PIL" if need_pil else "import pywayland"
+    r = subprocess.run([py_exe, "-c", mods],
                        capture_output=True, text=True, env=env)
     if r.returncode == 0:
         log("bunhud overlay import verified (pywayland importable from pylibs)")
@@ -272,14 +293,42 @@ def unpack_wheels(wheels, pylibs_dir):
         return False
 
 
-def install_pylibs(wheel_dir, pylibs_dir):
+def install_pylibs(wheel_dir, pylibs_dir, opt_dir=None):
     """Build pylibs from the payload's bundled wheels, else PyPI, then verify.
 
-    The bundled wheels are tried three ways in order: pip (offline), a direct
-    wheel unpack that needs no pip at all (immutable images may ship a python
-    without pip, and externally-managed markers can block pip entirely), then
-    pip from PyPI.  Every path ends in the same import verify.
+    Preferred: the portable python we ship in the payload (bunpython), built
+    into its own pylibs dir (pylibs-bun) so a partial install can never shadow
+    the system python's own site-packages.  Falls back to the system python:
+    bundled wheels via pip, then a direct wheel unpack that needs no pip at
+    all, then pip from PyPI.  Every path ends in the same import verify.
+
+    Returns (verified, py_exe): py_exe is the interpreter bunhud must run
+    under, or None to keep whatever the unit file says today.
     """
+    bpy = bunpython_exe(opt_dir) if opt_dir else None
+    if bpy:
+        bun_wheels = pick_wheels_for(wheel_dir, "cp312")
+        bun_dir = pylibs_dir + "-bun"
+        if not bun_wheels:
+            log("portable python present but no cp312 wheels bundled; "
+                "bunhud stays on the system python")
+        else:
+            if os.path.isdir(bun_dir):
+                import shutil as _sh
+                _sh.rmtree(bun_dir, ignore_errors=True)
+            cmd = [bpy, "-m", "pip", "install", "--no-index",
+                   "--find-links", wheel_dir, "--target", bun_dir,
+                   "--upgrade", "--quiet", "--break-system-packages",
+                   "pywayland==0.4.19", "Pillow"]
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode == 0 and verify_pywayland(bun_dir, py_exe=bpy,
+                                                      need_pil=True):
+                log("pylibs built for the portable python from the bundled wheels")
+                return True, bpy
+            log("portable-python wheel install failed (%s); trying the "
+                "system python" % (r.stderr or r.stdout).strip()[:200])
+            import shutil as _sh
+            _sh.rmtree(bun_dir, ignore_errors=True)
     wheels = pick_wheels(wheel_dir)
     if wheels:
         if pip_available():
@@ -290,14 +339,14 @@ def install_pylibs(wheel_dir, pylibs_dir):
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode == 0:
                 log("pylibs built from the bundled wheels")
-                return verify_pywayland(pylibs_dir)
+                return verify_pywayland(pylibs_dir), None
             log("bundled-wheel pip install failed (%s); unpacking the wheels "
                 "directly" % (r.stderr or r.stdout).strip()[:200])
         else:
             log("this python has no pip module; unpacking the bundled wheels "
                 "directly")
         if unpack_wheels(wheels, pylibs_dir):
-            return verify_pywayland(pylibs_dir)
+            return verify_pywayland(pylibs_dir), None
         log("bundled wheels did not fit this python (%s); falling back to PyPI"
             % python_abi_tag())
     else:
@@ -307,16 +356,16 @@ def install_pylibs(wheel_dir, pylibs_dir):
         log("pylibs cannot install: this python has no pip module and no "
             "bundled wheels fit it; bunhud will say so in the journal and "
             "exit cleanly")
-        return False
+        return False, None
     cmd = [sys.executable, "-m", "pip", "install", "--only-binary=:all:",
            "--target", pylibs_dir, "--upgrade", "--quiet",
            "--break-system-packages", "pywayland==0.4.19"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         log("pylibs install failed: %s" % (r.stderr or r.stdout).strip()[:400])
-        return False
+        return False, None
     log("pylibs installed from PyPI")
-    return verify_pywayland(pylibs_dir)
+    return verify_pywayland(pylibs_dir), None
 
 
 def desktop_sessions():
@@ -739,7 +788,8 @@ def main():
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     backup = os.path.join(args.state_dir, "backup-%s-%s" % (cur or "unknown", stamp))
     os.makedirs(backup, exist_ok=True)
-    moves = [("agent", args.opt_dir), ("bunhud", os.path.join(args.opt_dir, "tools", "bunhud"))]
+    moves = [("agent", args.opt_dir), ("bunhud", os.path.join(args.opt_dir, "tools", "bunhud")),
+             ("python", os.path.join(args.opt_dir, "python"))]
     old_running = False
     try:
         for name, dst in moves:
@@ -834,13 +884,43 @@ def main():
         if os.path.isfile(os.path.join(bunhud_dir, "bunhud.py")):
             wheel_dir = os.path.join(bunhud_dir, "wheels")
             pylibs = os.path.join(bunhud_dir, "pylibs")
-            if install_pylibs(wheel_dir, pylibs):
+            verified, py_exe = install_pylibs(wheel_dir, pylibs, args.opt_dir)
+            if verified:
                 dropin_dir = os.path.join(args.etc_dir, "..", "systemd", "user",
                                           "bunny-bunhud.service.d")
                 try:
                     os.makedirs(dropin_dir, exist_ok=True)
-                    with open(os.path.join(dropin_dir, "10-pylibs.conf"), "w") as f:
-                        f.write("[Service]\nEnvironment=PYTHONPATH=%s\n" % pylibs)
+                    if py_exe:
+                        # bunhud runs on the payload's own python; pylibs-bun
+                        # carries pywayland AND Pillow for it.
+                        bun_dir = pylibs + "-bun"
+                        with open(os.path.join(dropin_dir, "10-pylibs.conf"), "w") as f:
+                            f.write("[Service]\nEnvironment=PYTHONPATH=%s\n" % bun_dir)
+                        exec_conf = os.path.join(dropin_dir, "20-exec.conf")
+                        with open(exec_conf, "w") as f:
+                            f.write(
+                                "[Service]\n"
+                                "# The payload's own python, so system python\n"
+                                "# upgrades cannot break the overlay.\n"
+                                "ExecStart=\n"
+                                "ExecStart=%s %s --mam --sprite %s "
+                                "--listening-sprite %s --frames-dir %s\n"
+                                % (py_exe,
+                                   os.path.join(bunhud_dir, "bunhud.py"),
+                                   os.path.join(bunhud_dir, "assets",
+                                                "bunhud-placeholder.png"),
+                                   os.path.join(bunhud_dir, "assets",
+                                                "bunhud-listening.png"),
+                                   os.path.join(bunhud_dir, "assets", "idle")))
+                    else:
+                        with open(os.path.join(dropin_dir, "10-pylibs.conf"), "w") as f:
+                            f.write("[Service]\nEnvironment=PYTHONPATH=%s\n" % pylibs)
+                        # A fallback apply must not leave a portable-python
+                        # ExecStart behind if the portable python is gone.
+                        try:
+                            os.remove(os.path.join(dropin_dir, "20-exec.conf"))
+                        except FileNotFoundError:
+                            pass
                 except Exception:
                     pass
                 # The overlay may have been switched off during a crash loop;
