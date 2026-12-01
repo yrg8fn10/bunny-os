@@ -16,6 +16,13 @@ protocol with a full face. Bun Bun is the assistant throughout: MAM brain
 
 ## UX
 
+* Day/night wallpaper timer (Ava, Dec 1 ~4:49 PM ET): the morning
+  meadow shows through the day; at the bedtime hour the launcher
+  automatically crossfades to the night meadow, and it switches back to
+  the morning scene in the morning. Driven by the same bedtime clock as
+  the lullaby protocol, on a timer, never a lockout. The bedtime hour
+  (and the morning switch-back) are settings.
+
 * Kid Mode is the DEFAULT session (Ava, Dec 1 ~4:45 PM ET): enabled by
   default, first boot lands in it, "just in case something happened."
   The grown-ups' long-press exit switches out of it; no lockouts.
