@@ -16,6 +16,10 @@ protocol with a full face. Bun Bun is the assistant throughout: MAM brain
 
 ## UX
 
+* Kid Mode is the DEFAULT session (Ava, Dec 1 ~4:45 PM ET): enabled by
+  default, first boot lands in it, "just in case something happened."
+  The grown-ups' long-press exit switches out of it; no lockouts.
+
 * Big-tile launcher: few large rounded tiles, bunny-paw wallpaper, the
   bunny-cute theme, touch-first hit targets.
 * Tiles only show the age-appropriate allowlist (kid profile from the
