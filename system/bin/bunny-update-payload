@@ -265,6 +265,73 @@ def verify_pywayland(pylibs_dir, py_exe=None, need_pil=False):
     return False
 
 
+def channel_wheel_fallback(pylibs_dir):
+    """Last rung: pull a wheel matched to this python from the update channel.
+
+    A brand-new CPython can ship before the package ecosystem publishes
+    wheels for it; the channel carries the prebuilt wheel for exactly that
+    gap, so the overlay does not have to wait on upstream.
+    """
+    tag = python_abi_tag()
+    name = "pywayland-0.4.19-%s-%s-linux_x86_64.whl" % (tag, tag)
+    url = "https://archive.org/download/bun-bun-os-updates/" + name
+    cache = os.path.join(os.path.dirname(pylibs_dir) or ".", name)
+    try:
+        data = fetch(url, timeout=60)
+        if not data or len(data) < 1000:
+            raise RuntimeError("empty or tiny body")
+        with open(cache, "wb") as f:
+            f.write(data)
+    except Exception as e:
+        log("channel wheel not reachable (%s): %r" % (name, e))
+        return False
+    if not pip_available():
+        import zipfile
+        try:
+            os.makedirs(pylibs_dir, exist_ok=True)
+            with zipfile.ZipFile(cache) as z:
+                z.extractall(pylibs_dir)
+            return True
+        except Exception as e:
+            log("channel wheel unpack failed: %r" % e)
+            return False
+    cmd = [sys.executable, "-m", "pip", "install", "--no-index",
+           "--find-links", os.path.dirname(cache), "--target", pylibs_dir,
+           "--upgrade", "--quiet", "--break-system-packages",
+           "pywayland==0.4.19"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        log("channel wheel install failed: %s"
+            % (r.stderr or r.stdout).strip()[:400])
+        return False
+    return True
+
+
+def pause_bunhud_overlay():
+    """Stop and disable bunhud so a broken overlay cannot crash-loop.
+
+    The overlay runs on the system python; when its helper library cannot be
+    installed at all, restarting it only fills the journal.  Pausing keeps
+    the Deck quiet until a matching library can land.
+    """
+    global _BUNHUD_PAUSED
+    _BUNHUD_PAUSED = True
+    for user, uid in desktop_sessions():
+        env = "XDG_RUNTIME_DIR=/run/user/%d" % uid
+        for act in ("stop", "disable"):
+            cmd = ["runuser", "-u", user, "--", "env", env, "systemctl",
+                   "--user", act, "bunny-bunhud.service"]
+            try:
+                subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            except Exception as e:
+                log("bunhud pause step failed for %s: %r" % (user, e))
+    log("bunhud overlay paused: no helper library fits this python yet; "
+        "she comes back once one can be installed")
+
+
+_BUNHUD_PAUSED = False
+
+
 def unpack_wheels(wheels, pylibs_dir):
     """Unpack wheels straight into pylibs (wheels are prebuilt zips; this is
     exactly what pip --target would do, minus the pip dependency)."""
@@ -362,7 +429,11 @@ def install_pylibs(wheel_dir, pylibs_dir, opt_dir=None):
            "--break-system-packages", "pywayland==0.4.19"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
-        log("pylibs install failed: %s" % (r.stderr or r.stdout).strip()[:400])
+        log("pylibs PyPI install failed: %s" % (r.stderr or r.stdout).strip()[:400])
+        if channel_wheel_fallback(pylibs_dir):
+            log("pylibs installed from the update channel")
+            return verify_pywayland(pylibs_dir), None
+        pause_bunhud_overlay()
         return False, None
     log("pylibs installed from PyPI")
     return verify_pywayland(pylibs_dir), None
@@ -399,7 +470,8 @@ def restart_services():
         cmds = [
             ["runuser", "-u", user, "--", "env", env, "systemctl", "--user", "daemon-reload"],
             ["runuser", "-u", user, "--", "env", env, "systemctl", "--user", "restart",
-             "bunny-bunbun.service", "bunny-bunhud.service"],
+             "bunny-bunbun.service"] + ([] if _BUNHUD_PAUSED
+                                       else ["bunny-bunhud.service"]),
         ]
         for cmd in cmds:
             try:
@@ -923,6 +995,21 @@ def main():
                             pass
                 except Exception:
                     pass
+                except Exception:
+                    pass
+                # A paused earlier apply may have disabled the overlay.
+                global _BUNHUD_PAUSED
+                _BUNHUD_PAUSED = False
+                for user, uid in desktop_sessions():
+                    env2 = "XDG_RUNTIME_DIR=/run/user/%d" % uid
+                    try:
+                        subprocess.run(["runuser", "-u", user, "--", "env",
+                                        env2, "systemctl", "--user", "enable",
+                                        "bunny-bunhud.service"],
+                                       capture_output=True, text=True,
+                                       timeout=30)
+                    except Exception:
+                        pass
                 # The overlay may have been switched off during a crash loop;
                 # a verified pylibs build means it is wanted on again.
                 for user, uid in desktop_sessions():
