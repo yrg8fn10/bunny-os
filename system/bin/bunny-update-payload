@@ -893,7 +893,10 @@ def main():
             vdst = "/usr/local/lib/bunny/voice"
         try:
             os.makedirs(os.path.dirname(vdst), exist_ok=True)
-            shutil.rmtree(vdst)
+            if os.path.isdir(vdst):
+                shutil.rmtree(vdst)
+            elif os.path.lexists(vdst):
+                os.remove(vdst)
             shutil.copytree(vsrc, vdst)
             log("voice pack installed at %s" % vdst)
         except Exception as e:
