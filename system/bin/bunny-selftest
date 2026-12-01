@@ -85,7 +85,7 @@ else
 fi
 
 voice_onnx=""
-for cand in /usr/local/lib/bunny/voice/bunny-default.onnx "$OPT/voice/bunny-default.onnx"; do
+for cand in /usr/local/lib/bunny/voice/bunny-default.onnx "$OPT/voices/bunny-default.onnx" "$OPT/voice/bunny-default.onnx"; do
   [[ -s "$cand" ]] && { voice_onnx="$cand"; break; }
 done
 if [[ -n "$voice_onnx" ]]; then
@@ -110,10 +110,34 @@ else
   row qwen FAIL "Qwen speech engine and models missing (Bun Bun would be silent)"
 fi
 
-if [[ -f "$OPT/bunbun/service.py" ]]; then
-  row brain PASS "MAM brain present"
+brain_cli=""
+command -v bunbun-llama-cli >/dev/null 2>&1 && brain_cli="bunbun-llama-cli"
+for cand in /usr/local/bin/bunbun-llama-cli /usr/bin/llama-cli; do
+  [[ -z "$brain_cli" && -e "$cand" ]] && brain_cli="$cand"
+done
+brain_model=""
+for cand in /usr/local/share/bunbun/models/qwen2.5-0.5b-instruct-q4_k_m.gguf /usr/share/bunbun/models/qwen2.5-0.5b-instruct-q4_k_m.gguf; do
+  [[ -s "$cand" ]] && { brain_model="$cand"; break; }
+done
+if [[ -f "$OPT/bunbun/service.py" && -n "$brain_cli" && -n "$brain_model" ]]; then
+  row brain PASS "brain engine and model present ($brain_cli)"
+elif [[ -f "$OPT/bunbun/service.py" ]]; then
+  row brain FAIL "brain service present but the engine (cli: ${brain_cli:-none}) or model (model: ${brain_model:-none}) is missing"
 else
   row brain FAIL "the brain files are missing under $OPT/bunbun"
+fi
+
+ears_cli=""
+command -v whisper-cli >/dev/null 2>&1 && ears_cli="whisper-cli"
+[[ -z "$ears_cli" && -x /usr/local/bin/whisper-cli ]] && ears_cli="/usr/local/bin/whisper-cli"
+ears_model=""
+for cand in /usr/local/share/bunbun/stt/ggml-tiny.en-q5_1.bin /usr/share/bunbun/stt/ggml-tiny.en-q5_1.bin; do
+  [[ -s "$cand" ]] && { ears_model="$cand"; break; }
+done
+if [[ -n "$ears_cli" && -n "$ears_model" ]]; then
+  row ears PASS "ears present ($ears_cli)"
+else
+  row ears FAIL "ears missing (cli: ${ears_cli:-none}, model: ${ears_model:-none})"
 fi
 
 python3 - "$OUT" "${ROWS[@]}" <<'PY'

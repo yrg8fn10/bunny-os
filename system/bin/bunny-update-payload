@@ -861,7 +861,9 @@ def main():
     backup = os.path.join(args.state_dir, "backup-%s-%s" % (cur or "unknown", stamp))
     os.makedirs(backup, exist_ok=True)
     moves = [("agent", args.opt_dir), ("bunhud", os.path.join(args.opt_dir, "tools", "bunhud")),
-             ("python", os.path.join(args.opt_dir, "python"))]
+             ("python", os.path.join(args.opt_dir, "python")),
+             ("mam", "/usr/local/lib/bunny/mam"), ("stt", "/usr/local/lib/bunny/stt"),
+             ("qwentts", "/usr/local/lib/bunny/qwentts")]
     old_running = False
     try:
         for name, dst in moves:
@@ -877,22 +879,81 @@ def main():
         log("swap failed before any restart: %r" % e)
         return 1
 
-    # Voice: replace only when the payload carries a new one.
+    # Voice: replace the existing pack, or land it for the first time. A
+    # channel-upgraded Deck never ran install.sh, so there may be nothing
+    # there yet; silently skipping here is how Bun Bun ended up voiceless.
     vsrc = os.path.join(top, "voice")
     if os.path.isdir(vsrc):
-        vdst = args.opt_dir if os.path.isdir(os.path.join(args.opt_dir, "voice")) else None
+        vdst = None
+        for cand in (os.path.join(args.opt_dir, "voice"), "/usr/local/lib/bunny/voice"):
+            if os.path.isdir(cand):
+                vdst = cand
+                break
         if vdst is None:
-            for cand in ("/usr/local/lib/bunny/voice", os.path.join(args.opt_dir, "voice")):
-                if os.path.isdir(cand):
-                    vdst = cand
-                    break
-        if vdst:
-            try:
-                shutil.rmtree(vdst)
-                shutil.copytree(vsrc, vdst)
-                log("voice updated")
-            except Exception as e:
-                log("voice update skipped: %r" % e)
+            vdst = "/usr/local/lib/bunny/voice"
+        try:
+            os.makedirs(os.path.dirname(vdst), exist_ok=True)
+            shutil.rmtree(vdst)
+            shutil.copytree(vsrc, vdst)
+            log("voice pack installed at %s" % vdst)
+        except Exception as e:
+            log("voice update skipped: %r" % e)
+
+    # The dock, the engine wrappers, and every staged helper: install.sh lays
+    # these down once; a channel-upgraded Deck needs them on every payload,
+    # or the autostart points at a binary that was never delivered.
+    bin_src = os.path.join(top, "bin")
+    if os.path.isdir(bin_src):
+        try:
+            os.makedirs(args.bin_dir, exist_ok=True)
+            n = 0
+            for name in sorted(os.listdir(bin_src)):
+                src = os.path.join(bin_src, name)
+                if os.path.isfile(src) and os.access(src, os.X_OK):
+                    shutil.copy2(src, os.path.join(args.bin_dir, name))
+                    os.chmod(os.path.join(args.bin_dir, name), 0o755)
+                    n += 1
+            if n:
+                log("dock + helper tools installed (%d)" % n)
+        except Exception as e:
+            log("tool install skipped: %r" % e)
+
+    # The speech + brain models: the engines find them in the standard share
+    # dirs, which stay writable on Bazzite.
+    msrc = os.path.join(top, "share", "bunbun", "models")
+    if os.path.isdir(msrc):
+        try:
+            mdst = "/usr/local/share/bunbun/models"
+            os.makedirs(mdst, exist_ok=True)
+            n = 0
+            for name in sorted(os.listdir(msrc)):
+                shutil.copy2(os.path.join(msrc, name), os.path.join(mdst, name))
+                os.chmod(os.path.join(mdst, name), 0o644)
+                n += 1
+            if n:
+                log("speech + brain models installed (%d)" % n)
+        except Exception as e:
+            log("model install skipped: %r" % e)
+
+    # Her ears: the whisper model beside the brain's models, the CLI joining
+    # the other helpers on PATH.
+    ssrc = os.path.join(top, "stt")
+    if os.path.isdir(ssrc):
+        try:
+            sdst = "/usr/local/share/bunbun/stt"
+            os.makedirs(sdst, exist_ok=True)
+            for name in sorted(os.listdir(ssrc)):
+                if name.endswith(".bin"):
+                    shutil.copy2(os.path.join(ssrc, name), os.path.join(sdst, name))
+                    os.chmod(os.path.join(sdst, name), 0o644)
+            wbin = os.path.join(ssrc, "whisper-cli")
+            if os.path.isfile(wbin):
+                os.makedirs(args.bin_dir, exist_ok=True)
+                shutil.copy2(wbin, os.path.join(args.bin_dir, "whisper-cli"))
+                os.chmod(os.path.join(args.bin_dir, "whisper-cli"), 0o755)
+            log("ears installed (model + CLI)")
+        except Exception as e:
+            log("ears install skipped: %r" % e)
 
     install_extras(top)
 

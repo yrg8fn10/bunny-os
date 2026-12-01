@@ -241,7 +241,12 @@ def build_stt(config):
     if model is None:
         # The image ships a tiny.en model at this path; fall back to it so the
         # ears work with zero configuration. A settings model always wins.
-        shipped = Path("/usr/share/bunbun/stt/ggml-tiny.en-q5_1.bin")
-        model = shipped if shipped.is_file() else None
+        shipped = None
+        for cand in (Path("/usr/local/share/bunbun/stt/ggml-tiny.en-q5_1.bin"),
+                     Path("/usr/share/bunbun/stt/ggml-tiny.en-q5_1.bin")):
+            if cand.is_file():
+                shipped = cand
+                break
+        model = shipped
     backend = WhisperBackend(model=model)
     return backend if backend.available() else None

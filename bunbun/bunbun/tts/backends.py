@@ -314,6 +314,7 @@ class ChainBackend(Backend):
 def find_bank() -> Path | None:
     """Look for the packaged voice bank (its manifest.json marks the spot)."""
     candidates = [
+        Path("/usr/local/lib/bunny/voice/bank"),
         DEFAULT_VOICE_DIR / "bank",
         Path("/opt/bunbun/voices/bank"),
         Path(__file__).resolve().parents[2] / "assets" / "voice-bank",
@@ -337,7 +338,8 @@ class NullBackend(Backend):
 
 def find_voice(voice_key: str) -> Path | None:
     """Look for <voice_key>.onnx next to the packaged voices."""
-    for base in (DEFAULT_VOICE_DIR, Path("/opt/bunbun/voices")):
+    for base in (Path("/usr/local/lib/bunny/voice"), DEFAULT_VOICE_DIR,
+                 Path("/opt/bunbun/voices")):
         candidate = base / f"{voice_key}.onnx"
         if candidate.is_file():
             return candidate
