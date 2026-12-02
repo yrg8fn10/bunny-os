@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Bunny OS Kids Mode
+Comment=Big-tile kid-friendly launcher session
+Exec=/usr/local/bin/bunny-session kidmode
+TryExec=/usr/local/bin/bunny-session
+Type=Application
+DesktopNames=BunnyOS
+Keywords=kid;kids;family;launcher;

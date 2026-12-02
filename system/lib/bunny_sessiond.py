@@ -111,10 +111,16 @@ class Paths:
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "session": {
-        "default_mode": "gaming",
+        "default_mode": "kidmode",
         "autologin": True,
         "desktop_session": "bunny-desktop",
         "gaming_session": "bunny-gaming",
+        "kidmode_session": "bunny-kidmode",
+    },
+    "kidmode": {
+        "enabled": True,
+        "bedtime_hour": 20,
+        "morning_hour": 7,
     },
     "performance": {
         "profile": "balanced",
@@ -218,7 +224,9 @@ class StrSet:
 
 
 SPEC: dict[str, Callable[[Any], Any]] = {
-    "session.default_mode": Enum(("gaming", "desktop")),
+    "session.default_mode": Enum(("kidmode", "gaming", "desktop")),
+    "session.kidmode_session": Str(""),
+    "session.kidmode_defaulted": Bool(),
     "session.autologin": Bool(),
     "performance.profile": Enum(("quiet", "balanced", "performance", "custom")),
     "performance.fps_cap": IntRange(30, 240),
@@ -250,6 +258,9 @@ SPEC: dict[str, Callable[[Any], Any]] = {
     "updates.manifest_url": Str(""),
     "privacy.local_only": Bool(),
     "privacy.telemetry": Bool(),
+    "kidmode.enabled": Bool(),
+    "kidmode.bedtime_hour": IntRange(0, 23),
+    "kidmode.morning_hour": IntRange(0, 23),
 }
 
 # Turning these on has social/privacy consequences: require explicit consent.
@@ -388,7 +399,7 @@ def _consent_ok(confirm: Any, warning: str) -> bool:
 # ---------------------------------------------------------------------------
 # Session / mode control
 # ---------------------------------------------------------------------------
-VALID_MODES = ("gaming", "desktop")
+VALID_MODES = ("kidmode", "gaming", "desktop")
 
 
 class ModeController:
@@ -416,6 +427,8 @@ class ModeController:
     def _session_name(self, mode: str) -> str:
         conf = self._read_session_conf()
         tree = self.settings.load()["session"]
+        if mode == "kidmode":
+            return tree.get("kidmode_session") or conf.get("BUNNY_KIDMODE_SESSION", "bunny-kidmode")
         if mode == "gaming":
             return tree.get("gaming_session") or conf.get("BUNNY_GAMING_SESSION", "bunny-gaming")
         return tree.get("desktop_session") or conf.get("BUNNY_DESKTOP_SESSION", "bunny-desktop")
@@ -692,11 +705,28 @@ class BunnyService:
         self.paths = paths
         self.dry_run = dry_run
         self.settings = SettingsStore(paths.settings)
+        self._apply_kidmode_default()
         self.modes = ModeController(paths, self.settings, dry_run=dry_run)
         self._lock = threading.Lock()
         self._library_cache: tuple[float, dict[str, Any]] | None = None
 
     # -- entrypoint --------------------------------------------------------
+    def _apply_kidmode_default(self) -> None:
+        """Kid mode is the DEFAULT session (Ava, Dec 1 2026): one-time, so an
+        existing install lands in it on the next boot too.  A user's later
+        switch out of kid mode is never re-overridden."""
+        try:
+            tree = self.settings.load()
+            session_tree = tree.get("session") or {}
+            if session_tree.get("kidmode_defaulted"):
+                return
+            self.settings.apply({
+                "session": {"default_mode": "kidmode", "kidmode_defaulted": True}
+            })
+            LOG.info("kid mode applied as the default session (one-time)")
+        except Exception as exc:  # never let the default block a boot
+            LOG.warning("kid mode default could not be applied: %s", exc)
+
     def dispatch(self, request: dict[str, Any], peer_uid: int) -> dict[str, Any]:
         req_id = request.get("id")
         cmd = request.get("cmd")

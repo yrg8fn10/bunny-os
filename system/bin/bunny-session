@@ -215,6 +215,45 @@ start_cage() {
 }
 
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+#  Kid Mode session (the default session, Ava Dec 1 2026)
+# ---------------------------------------------------------------------------
+#  The kid launcher is its own full-screen kiosk: bunny-kidmode serves the
+#  big-tile UI and the child's browser shows it.  Kiosk-first like setup,
+#  and it must never bounce to the greeter unattended.  No time-out and no
+#  lockout lives here; bedtime is the wallpaper and the voice, never a
+#  screen the child loses.
+start_kidmode() {
+  local rc=0
+  local bridge
+  bridge="$(find_helper bunny-kidmode)"
+  [[ -x "${bridge}" ]] || { log "kidmode bridge missing"; return 1; }
+
+  if command -v cage >/dev/null 2>&1; then
+    log "starting kid mode under cage"
+    cage -- "${bridge}" --kiosk || rc=$?
+    if (( rc == 0 )); then return 0; fi
+    log "cage exited with status ${rc}"
+  fi
+
+  if command -v gamescope >/dev/null 2>&1 && compgen -G "/dev/dri/card*" >/dev/null; then
+    log "starting kid mode under gamescope"
+    rc=0
+    gamescope -W 1280 -H 800 -r 60 -- "${bridge}" --kiosk || rc=$?
+    if (( rc == 0 )); then return 0; fi
+    log "gamescope exited with status ${rc}"
+  fi
+
+  if command -v startplasma-wayland >/dev/null 2>&1; then
+    log "no kiosk compositor; kid mode opens as a window on the desktop"
+    ( sleep 4; "${bridge}" --kiosk ) >/dev/null 2>&1 &
+    exec startplasma-wayland
+  fi
+
+  log "no compositor can host kid mode"
+  return 1
+}
+
 #  First-boot setup session
 # ---------------------------------------------------------------------------
 # SDDM autologins the bootstrap account into this session while
@@ -263,6 +302,13 @@ case "${MODE}" in
     exit 0
     ;;
 
+  kidmode)
+    start_kidmode || {
+      log "kid mode unavailable - falling back to the desktop"
+      start_desktop
+    }
+    ;;
+
   gaming)
     export MANGOHUD=0
     export vkbasalt_enabled="${vkbasalt_enabled:-0}"
@@ -281,6 +327,6 @@ case "${MODE}" in
     ;;
 
   *)
-    die "unknown session mode '${MODE}' (expected gaming|desktop|setup)"
+    die "unknown session mode '${MODE}' (expected kidmode|gaming|desktop|setup)"
     ;;
 esac

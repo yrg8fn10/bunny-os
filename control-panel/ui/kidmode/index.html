@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Bunny OS Kids Mode</title>
+<link rel="stylesheet" href="/css/kidmode.css">
+</head>
+<body>
+  <div id="wall-day" class="wall" aria-hidden="true"></div>
+  <div id="wall-night" class="wall" aria-hidden="true"></div>
+
+  <header id="topbar">
+    <div id="clock"></div>
+    <div id="bedtime-banner" class="hidden">
+      It's bedtime! Bun Bun is right here, and the games are still yours.
+    </div>
+  </header>
+
+  <main id="tiles"></main>
+
+  <div id="exit-corner" title="Grown-ups only">
+    <div id="exit-ring"></div>
+    <div id="exit-paw">&gt;_</div>
+  </div>
+  <div id="exit-note" class="hidden">Keep holding&hellip;</div>
+
+  <div id="exit-dialog" class="modal hidden">
+    <div class="card">
+      <h2>Grown-ups only</h2>
+      <p>Switch back to the desktop?</p>
+      <div class="row">
+        <button id="exit-yes" class="big">Yes, switch</button>
+        <button id="exit-no" class="big">Stay</button>
+      </div>
+      <p class="small" id="exit-status"></p>
+    </div>
+  </div>
+
+  <div id="nap" class="hidden"><span class="zzz">shh&hellip; bun bun is napping</span></div>
+
+<script src="/js/kidmode.js"></script>
+</body>
+</html>

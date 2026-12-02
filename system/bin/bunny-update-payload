@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import traceback
 import urllib.request
 from urllib.error import URLError
 
@@ -192,6 +193,191 @@ def safe_extract(tar_path, dest_dir):
     if len(entries) == 1 and os.path.isdir(os.path.join(dest_dir, entries[0])):
         return os.path.join(dest_dir, entries[0])
     return dest_dir
+
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def archive_is_cached(path, sha256):
+    """True when a checksum-verified copy of the payload is already on disk.
+
+    A 1.5 GB download that passed its checksum must never be fetched twice:
+    a retry after a failed apply, or a second --force, picks up the cached
+    archive instead of the network.
+    """
+    if not sha256 or not os.path.isfile(path):
+        return False
+    return file_sha256(path) == sha256
+
+
+def tree_fingerprint(root):
+    """A cheap identity of a directory tree: relative paths + sizes, hashed.
+
+    Lets an apply skip work that is already done instead of rewriting
+    hundreds of megabytes (the voice pack) on every re-run.
+    """
+    count = 0
+    h = hashlib.sha256()
+    for r, dirs, files in os.walk(root):
+        dirs[:] = sorted(dirs)
+        for fn in sorted(files):
+            p = os.path.join(r, fn)
+            try:
+                size = os.lstat(p).st_size
+            except OSError:
+                continue
+            h.update(os.path.relpath(p, root).encode("utf-8", "replace"))
+            h.update(b"|")
+            h.update(str(size).encode())
+            h.update(b"|")
+            count += 1
+    return "%d:%s" % (count, h.hexdigest()[:32])
+
+
+def copy_if_changed(src, dst):
+    """Copy src -> dst unless dst already holds an identical file."""
+    try:
+        if (os.path.isfile(dst) and os.path.getsize(src) == os.path.getsize(dst)
+                and file_sha256(src) == file_sha256(dst)):
+            return False
+    except OSError:
+        pass
+    shutil.copy2(src, dst)
+    return True
+
+
+def verify_deliverables(args):
+    """Self-verify every deliverable after it lands, one status line each.
+
+    The voiceless Deck was born from a step failing silently while the run
+    still reported success.  Each check here is the run proving the thing is
+    really on disk, in the run log, with a per-item verdict, and the whole
+    verdict in deliverables-status.json.  Returns (ok_all, items).
+    """
+    opt = args.opt_dir
+    items = {}
+
+    def check(name, cond, detail):
+        items[name] = {"ok": bool(cond), "detail": str(detail)}
+        log("deliverable %-8s %s (%s)" % (name, "OK" if cond else "FAILED", detail))
+        return bool(cond)
+
+    ok = True
+
+    # the agent tree itself
+    agent_path = os.path.join(opt, "bunbun", "service.py")
+    ok = check("agent", os.path.isfile(agent_path),
+               agent_path if os.path.isfile(agent_path)
+               else "service.py missing under %s/bunbun" % opt) and ok
+
+    # the dock
+    dock = None
+    for cand in (os.path.join(args.bin_dir, "bunny-taskbar"),
+                 "/usr/bin/bunny-taskbar"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            dock = cand
+            break
+    ok = check("dock", dock is not None,
+               dock or "bunny-taskbar missing from %s" % args.bin_dir) and ok
+
+    # the Serena voice pack
+    voice = None
+    for cand in (os.path.join(args.lib_dir, "voice", "bunny-default.onnx"),
+                 os.path.join(opt, "voices", "bunny-default.onnx"),
+                 os.path.join(opt, "voice", "bunny-default.onnx")):
+        if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+            voice = cand
+            break
+    ok = check("voice", voice is not None,
+               voice or "bunny-default.onnx missing from the voice dirs") and ok
+
+    # the Qwen speech engine + its two models
+    engine = None
+    for cand in (os.path.join(args.lib_dir, "qwentts", "qwen-tts"),
+                 os.path.join(opt, "qwentts", "qwen-tts")):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            engine = cand
+            break
+    talker = os.path.join(args.share_dir, "models",
+                          "qwen-talker-0.6b-customvoice-Q4_K_M.gguf")
+    codec = os.path.join(args.share_dir, "models",
+                         "qwen-tokenizer-12hz-Q4_K_M.gguf")
+    ok = check("qwentts", bool(engine) and os.path.isfile(talker)
+               and os.path.isfile(codec),
+               "engine %s, talker %s, codec %s" % (
+                   engine or "missing",
+                   "ok" if os.path.isfile(talker) else "missing",
+                   "ok" if os.path.isfile(codec) else "missing")) and ok
+
+    # the brain: engine CLI + model
+    brain_cli = None
+    for cand in (os.path.join(args.bin_dir, "bunbun-llama-cli"),
+                 "/usr/local/bin/bunbun-llama-cli", "/usr/bin/llama-cli"):
+        if os.path.isfile(cand):
+            brain_cli = cand
+            break
+    brain_model = None
+    for cand in (os.path.join(args.share_dir, "models",
+                              "qwen2.5-0.5b-instruct-q4_k_m.gguf"),
+                 "/usr/share/bunbun/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"):
+        if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+            brain_model = cand
+            break
+    ok = check("brain", bool(brain_cli) and bool(brain_model)
+               and os.path.isfile(agent_path),
+               "cli %s, model %s, agent %s" % (
+                   brain_cli or "missing", brain_model or "missing",
+                   "ok" if os.path.isfile(agent_path) else "missing")) and ok
+
+    # the ears: whisper CLI + model
+    ears_cli = os.path.join(args.bin_dir, "whisper-cli")
+    if not os.path.isfile(ears_cli):
+        ears_cli = shutil.which("whisper-cli")
+    ears_model = None
+    for cand in (os.path.join(args.share_dir, "stt", "ggml-tiny.en-q5_1.bin"),
+                 "/usr/share/bunbun/stt/ggml-tiny.en-q5_1.bin"):
+        if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+            ears_model = cand
+            break
+    ok = check("ears", bool(ears_cli) and bool(ears_model),
+               "cli %s, model %s" % (ears_cli or "missing",
+                                     ears_model or "missing")) and ok
+
+    # kid mode: the launcher bridge is executable and its UI landed with the
+    # panel UI tree.
+    kidmode = None
+    for cand in (os.path.join(args.bin_dir, "bunny-kidmode"),
+                 "/usr/bin/bunny-kidmode"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            kidmode = cand
+            break
+    kid_ui = os.path.join(args.opt_dir, "panel", "ui", "kidmode", "index.html")
+    ok = check("kidmode", bool(kidmode) and os.path.isfile(kid_ui),
+               "%s, ui %s" % (
+                   kidmode or "bridge missing",
+                   "ok" if os.path.isfile(kid_ui) else "missing")) and ok
+
+    verdict = {"checked_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               "version": installed_version(opt, args.etc_dir),
+               "ok_all": bool(ok), "items": items}
+    try:
+        os.makedirs(args.state_dir, exist_ok=True)
+        with open(os.path.join(args.state_dir, "deliverables-status.json"), "w") as f:
+            json.dump(verdict, f, indent=2, sort_keys=True)
+            f.write("\n")
+    except Exception as e:
+        log("deliverables status write failed: %r" % e)
+    log("deliverables: %s" % ("ALL OK" if ok else "FAILURES PRESENT"))
+    return ok, items
 
 
 def python_abi_tag():
@@ -549,7 +735,7 @@ def install_extras(top):
         except Exception:
             log("theme system mirror skipped (read-only /usr); home copy is live")
 
-UPDATER_REVISION = 4
+UPDATER_REVISION = 5
 SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
 
 SELTEST_UNIT = """[Unit]
@@ -774,6 +960,15 @@ def main():
     ap.add_argument("--no-restart", action="store_true")
     ap.add_argument("--no-pylibs", action="store_true")
     ap.add_argument("--no-probe", action="store_true")
+    ap.add_argument("--lib-dir", default="/usr/local/lib/bunny",
+                    help="writable lib root for voice/qwentts/mam/stt "
+                         "(default /usr/local/lib/bunny)")
+    ap.add_argument("--share-dir", default="/usr/local/share/bunbun",
+                    help="writable share root for models (default "
+                         "/usr/local/share/bunbun)")
+    ap.add_argument("--staging", action="store_true",
+                    help="exercise the whole apply against the given staging "
+                         "dirs: no restarts, no systemd changes, no probes")
     args = ap.parse_args()
 
     upd = load_settings()
@@ -839,7 +1034,11 @@ def main():
     if payload_size:
         log("fetching the update: %.1f MB from the channel"
             % (payload_size / (1 << 20)))
-    download_file(dl_url, archive, payload_size, payload["sha256"])
+    if archive_is_cached(archive, payload["sha256"]):
+        log("verified payload already cached at %s; skipping the download"
+            % archive)
+    else:
+        download_file(dl_url, archive, payload_size, payload["sha256"])
 
     stage_root = os.path.join(args.state_dir, "stage")
     shutil.rmtree(stage_root, ignore_errors=True)
@@ -862,22 +1061,53 @@ def main():
     os.makedirs(backup, exist_ok=True)
     moves = [("agent", args.opt_dir), ("bunhud", os.path.join(args.opt_dir, "tools", "bunhud")),
              ("python", os.path.join(args.opt_dir, "python")),
-             ("mam", "/usr/local/lib/bunny/mam"), ("stt", "/usr/local/lib/bunny/stt"),
-             ("qwentts", "/usr/local/lib/bunny/qwentts")]
+             ("mam", os.path.join(args.lib_dir, "mam")),
+             ("stt", os.path.join(args.lib_dir, "stt")),
+             ("qwentts", os.path.join(args.lib_dir, "qwentts")),
+             ("ui", os.path.join(args.opt_dir, "panel", "ui"))]
     old_running = False
-    try:
-        for name, dst in moves:
-            src = os.path.join(top, name)
-            if not os.path.isdir(src):
-                continue
+    progress_path = os.path.join(args.state_dir, "apply-progress.json")
+    progress = read_json(progress_path, {}) or {}
+    landed = set(progress.get("landed", [])) if progress.get("version") == version else set()
+    move_failed = None
+    for name, dst in moves:
+        src = os.path.join(top, name)
+        if not os.path.isdir(src):
+            if name in landed:
+                log("%s: already landed in a previous run; keeping %s" % (name, dst))
+            continue
+        try:
             if os.path.isdir(dst):
                 old_running = old_running or os.path.isdir(os.path.join(dst, "bunbun"))
                 shutil.move(dst, os.path.join(backup, name.replace("/", "_")))
+            elif os.path.lexists(dst):
+                os.remove(dst)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.move(src, dst)
-    except Exception as e:
-        log("swap failed before any restart: %r" % e)
+        except Exception as e:
+            move_failed = name
+            log("%s move failed before any restart: %r" % (name, e))
+            break
+        landed.add(name)
+        try:
+            with open(progress_path, "w") as f:
+                json.dump({"version": version, "landed": sorted(landed),
+                           "updated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                                        time.gmtime())},
+                          f, indent=2, sort_keys=True)
+                f.write("\n")
+        except Exception:
+            pass
+        log("%s landed at %s" % (name, dst))
+    if move_failed:
+        log("swap stopped at %s before any restart; the next run resumes from "
+            "that point (the cached download skips the refetch)" % move_failed)
         return 1
+    if landed:
+        try:
+            os.remove(progress_path)
+        except OSError:
+            pass
 
     # Voice: replace the existing pack, or land it for the first time. A
     # channel-upgraded Deck never ran install.sh, so there may be nothing
@@ -885,20 +1115,25 @@ def main():
     vsrc = os.path.join(top, "voice")
     if os.path.isdir(vsrc):
         vdst = None
-        for cand in (os.path.join(args.opt_dir, "voice"), "/usr/local/lib/bunny/voice"):
+        for cand in (os.path.join(args.opt_dir, "voice"),
+                     os.path.join(args.lib_dir, "voice")):
             if os.path.isdir(cand):
                 vdst = cand
                 break
         if vdst is None:
-            vdst = "/usr/local/lib/bunny/voice"
+            vdst = os.path.join(args.lib_dir, "voice")
         try:
-            os.makedirs(os.path.dirname(vdst), exist_ok=True)
-            if os.path.isdir(vdst):
-                shutil.rmtree(vdst)
-            elif os.path.lexists(vdst):
-                os.remove(vdst)
-            shutil.copytree(vsrc, vdst, ignore_dangling_symlinks=True)
-            log("voice pack installed at %s" % vdst)
+            if (os.path.isdir(vdst)
+                    and tree_fingerprint(vdst) == tree_fingerprint(vsrc)):
+                log("voice pack already correct at %s; skipping the rewrite" % vdst)
+            else:
+                os.makedirs(os.path.dirname(vdst), exist_ok=True)
+                if os.path.isdir(vdst):
+                    shutil.rmtree(vdst)
+                elif os.path.lexists(vdst):
+                    os.remove(vdst)
+                shutil.copytree(vsrc, vdst, ignore_dangling_symlinks=True)
+                log("voice pack installed at %s" % vdst)
         except Exception:
             log("voice update skipped installing %s -> %s: %s"
                 % (vsrc, vdst, traceback.format_exc().replace("\n", " | ")))
@@ -914,9 +1149,9 @@ def main():
             for name in sorted(os.listdir(bin_src)):
                 src = os.path.join(bin_src, name)
                 if os.path.isfile(src) and os.access(src, os.X_OK):
-                    shutil.copy2(src, os.path.join(args.bin_dir, name))
-                    os.chmod(os.path.join(args.bin_dir, name), 0o755)
-                    n += 1
+                    if copy_if_changed(src, os.path.join(args.bin_dir, name)):
+                        os.chmod(os.path.join(args.bin_dir, name), 0o755)
+                        n += 1
             if n:
                 log("dock + helper tools installed (%d)" % n)
         except Exception as e:
@@ -927,13 +1162,14 @@ def main():
     msrc = os.path.join(top, "share", "bunbun", "models")
     if os.path.isdir(msrc):
         try:
-            mdst = "/usr/local/share/bunbun/models"
+            mdst = os.path.join(args.share_dir, "models")
             os.makedirs(mdst, exist_ok=True)
             n = 0
             for name in sorted(os.listdir(msrc)):
-                shutil.copy2(os.path.join(msrc, name), os.path.join(mdst, name))
-                os.chmod(os.path.join(mdst, name), 0o644)
-                n += 1
+                if copy_if_changed(os.path.join(msrc, name),
+                                   os.path.join(mdst, name)):
+                    os.chmod(os.path.join(mdst, name), 0o644)
+                    n += 1
             if n:
                 log("speech + brain models installed (%d)" % n)
         except Exception as e:
@@ -944,17 +1180,18 @@ def main():
     ssrc = os.path.join(top, "stt")
     if os.path.isdir(ssrc):
         try:
-            sdst = "/usr/local/share/bunbun/stt"
+            sdst = os.path.join(args.share_dir, "stt")
             os.makedirs(sdst, exist_ok=True)
             for name in sorted(os.listdir(ssrc)):
                 if name.endswith(".bin"):
-                    shutil.copy2(os.path.join(ssrc, name), os.path.join(sdst, name))
-                    os.chmod(os.path.join(sdst, name), 0o644)
+                    if copy_if_changed(os.path.join(ssrc, name),
+                                       os.path.join(sdst, name)):
+                        os.chmod(os.path.join(sdst, name), 0o644)
             wbin = os.path.join(ssrc, "whisper-cli")
             if os.path.isfile(wbin):
                 os.makedirs(args.bin_dir, exist_ok=True)
-                shutil.copy2(wbin, os.path.join(args.bin_dir, "whisper-cli"))
-                os.chmod(os.path.join(args.bin_dir, "whisper-cli"), 0o755)
+                if copy_if_changed(wbin, os.path.join(args.bin_dir, "whisper-cli")):
+                    os.chmod(os.path.join(args.bin_dir, "whisper-cli"), 0o755)
             log("ears installed (model + CLI)")
         except Exception as e:
             log("ears install skipped: %r" % e)
@@ -1002,6 +1239,8 @@ def main():
     selftest_src = os.path.join(top, "bin", "bunny-selftest")
     if os.path.isfile(selftest_src):
         try:
+            if args.staging:
+                raise RuntimeError("staging run: no systemd changes")
             os.makedirs(args.bin_dir, exist_ok=True)
             selftest_dst = os.path.join(args.bin_dir, "bunny-selftest")
             shutil.copy2(selftest_src, selftest_dst)
@@ -1085,6 +1324,10 @@ def main():
                         capture_output=True, text=True, timeout=60)
                 log("bunhud service re-enabled for verified pylibs")
 
+    # Deliverable self-verify: every deliverable proves itself in the run
+    # log before this apply is allowed to call itself done.
+    deliverables_ok, _items = verify_deliverables(args)
+
     # Version metadata and the launcher symlink.
     try:
         os.makedirs(args.etc_dir, exist_ok=True)
@@ -1128,6 +1371,10 @@ def main():
                         shutil.move(bdst, dst)
                 restart_services()
                 ok = False
+    if not deliverables_ok:
+        log("some deliverables did not land; see the deliverable FAILED lines "
+            "above (the run reports failure; nothing was restarted into it)")
+        ok = False
     if ok:
         with open(os.path.join(args.state_dir, "update-state.json"), "w") as f:
             json.dump({"installed_version": version,

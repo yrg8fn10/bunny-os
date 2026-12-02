@@ -191,8 +191,12 @@ class QwenTTSBackend(Backend):
 
     name = "qwentts"
 
-    # Delivery styles, all proven by ear (Ava approved the voice Nov 27 2026).
-    INSTRUCT_DEFAULT = "cheerful playful little kid"
+    # Delivery styles, all proven by ear (Ava approved the voice Nov 27 2026;
+    # the per-mode styles Dec 1 2026).  Ava's cuts, verbatim:
+    INSTRUCT_DEFAULT = "cheerful playful little kid"   # the pre-v2 baseline
+    INSTRUCT_KID = "soft, calm, gentle, soothing little girl's voice"
+    INSTRUCT_ADULT = "smooth, calm, gentle young female voice"
+    INSTRUCT_BEDTIME = "soft, sweet, soothing, slow and calming"
     INSTRUCT_SLOW = "gentle sleepy little kid"
     INSTRUCT_ENCOURAGING = "encouraging small child"
 
@@ -247,16 +251,31 @@ class QwenTTSBackend(Backend):
         return bool(self._find_binary() and self.model and self.model.is_file()
                     and self.codec and self.codec.is_file())
 
-    def set_params(self, **params: float) -> None:
-        """Mood-driven delivery instruct (see emotion.MoodEngine.voice_params).
+    def set_params(self, **params) -> None:
+        """Per-mode delivery instruct, with mood on top of it.
 
-        Low energy speaks slow and gentle (bedtime keeps her soft); low
-        valence leans encouraging; everything else stays the cheerful
-        default Ava approved.
+        The mode style comes from the session (kid / adult / bedtime, see
+        service.AgentService.voice_mode_style): kid mode speaks soothing,
+        adult mode smooth, bedtime soft, per Ava's Dec 1 2026 direction.
+        Mood then bends the delivery: low energy slows her (bedtime reads
+        as the soft style), low valence leans encouraging.
         """
         length = params.get("length_scale")
         noise = params.get("noise_scale")
-        if length is not None and float(length) >= 1.15:
+        style = params.get("style")
+        if style == "bedtime":
+            self.instruct = self.INSTRUCT_BEDTIME
+        elif style == "kid":
+            self.instruct = self.INSTRUCT_KID
+            if length is not None and float(length) >= 1.15:
+                self.instruct = self.INSTRUCT_BEDTIME
+        elif style == "adult":
+            self.instruct = self.INSTRUCT_ADULT
+            if length is not None and float(length) >= 1.15:
+                self.instruct = self.INSTRUCT_SLOW
+            elif noise is not None and float(noise) >= 0.8:
+                self.instruct = self.INSTRUCT_ENCOURAGING
+        elif length is not None and float(length) >= 1.15:
             self.instruct = self.INSTRUCT_SLOW
         elif noise is not None and float(noise) >= 0.8:
             self.instruct = self.INSTRUCT_ENCOURAGING

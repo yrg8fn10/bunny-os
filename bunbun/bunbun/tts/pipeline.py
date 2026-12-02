@@ -48,11 +48,15 @@ class TTSPipeline:
     def __init__(self, config, backend: Backend | None = None,
                  on_spoken: Callable | None = None,
                  voice_params: Callable[[], dict[str, float]] | None = None,
+                 mode_style: Callable[[], str | None] | None = None,
                  max_queue: int = 8, clips: ClipBank | None = None,
                  rng: random.Random | None = None):
         self.config = config
         self.backend = backend or detect(config)
         self.on_spoken = on_spoken
+        # Per-mode voice style provider (kid / adult / bedtime); the session
+        # wires it, the backend turns it into an instruct string.
+        self.mode_style = mode_style
         # on_spoken gained a meta dict (emotion, intensity, clip key) in
         # pre22; legacy single-argument callbacks keep working.
         self._meta_spoken = False
@@ -178,6 +182,13 @@ class TTSPipeline:
                 params = dict(self.voice_params() or {})
             except Exception:
                 LOG.debug("voice params unavailable", exc_info=True)
+        if self.mode_style:
+            try:
+                style = self.mode_style()
+                if style:
+                    params["style"] = style
+            except Exception:
+                LOG.debug("voice mode style unavailable", exc_info=True)
         set_params = getattr(self.backend, "set_params", None)
         if callable(set_params):
             set_params(**params)

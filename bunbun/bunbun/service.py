@@ -84,7 +84,9 @@ class AgentService:
             on_spoken=lambda text, meta=None: self.bus.publish(
                 "bunbun.spoken", {"text": text, **(meta or {})}),
             voice_params=self.mood.voice_params,
+            mode_style=self.voice_mode_style,
         )
+
 
         self.engine = MAMEngine(
             persona=self.persona,
@@ -116,6 +118,41 @@ class AgentService:
         ]
 
     # -- settings ----------------------------------------------------------
+    def voice_mode_style(self) -> str:
+        """Per-mode voice style (Ava, Dec 1 2026): kid mode soothing, adult
+        mode smooth, bedtime soft.  Bedtime is the lullaby clock, never a
+        lockout: it changes how she speaks, not whether she speaks.
+
+        Sources, in order: the bedtime window (kidmode.bedtime_hour /
+        morning_hour, settings), then kid mode (the session state records
+        the mode the user last switched to; kid mode is the default session
+        per the Dec 1 direction).  Falls back to the kid-friendly style
+        when nothing is readable.
+        """
+        hour = time.localtime().tm_hour
+        kid = {}
+        try:
+            with open(self.config.settings_file, "r", encoding="utf-8") as fh:
+                kid = (json.load(fh) or {}).get("kidmode") or {}
+        except Exception:
+            kid = {}
+        try:
+            bedtime = int(kid.get("bedtime_hour", 20))
+            morning = int(kid.get("morning_hour", 7))
+        except (TypeError, ValueError):
+            bedtime, morning = 20, 7
+        if bedtime != morning and (hour >= bedtime or hour < morning):
+            return "bedtime"
+        mode = None
+        try:
+            with open("/var/lib/bunny/state.json", "r", encoding="utf-8") as fh:
+                mode = (json.load(fh) or {}).get("mode")
+        except Exception:
+            mode = None
+        if mode == "kidmode" or kid.get("enabled", True):
+            return "kid"
+        return "adult"
+
     def settings(self) -> dict[str, Any]:
         system_path = Path(os.environ.get("BUNBUN_SETTINGS", "/etc/bunny/settings.json"))
         system = load_settings_file(system_path)

@@ -140,6 +140,19 @@ else
   row ears FAIL "ears missing (cli: ${ears_cli:-none}, model: ${ears_model:-none})"
 fi
 
+kidmode_bin=""
+for cand in /usr/local/bin/bunny-kidmode "$BIN/bunny-kidmode"; do
+  [[ -x "$cand" ]] && { kidmode_bin="$cand"; break; }
+done
+kidmode_ui="/opt/bunny/panel/ui/kidmode/index.html"
+if [[ -n "$kidmode_bin" && -f "$kidmode_ui" ]]; then
+  row kidmode PASS "Kid Mode launcher present ($kidmode_bin)"
+elif [[ -n "$kidmode_bin" ]]; then
+  row kidmode FAIL "bridge present but the kid UI missing ($kidmode_ui)"
+else
+  row kidmode FAIL "bunny-kidmode bridge missing from /usr/local/bin"
+fi
+
 python3 - "$OUT" "${ROWS[@]}" <<'PY'
 import json, sys, time
 out = sys.argv[1]

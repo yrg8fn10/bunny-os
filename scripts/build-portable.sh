@@ -53,7 +53,7 @@ safe_rmrf "${STAGE}"
 mkdir -p "${STAGE}/bin" "${STAGE}/ui" "${STAGE}/docs"
 
 # --- binaries ----------------------------------------------------------------
-for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest; do
+for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest; do
   src="${ROOT}/system/bin/${tool}"
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"
@@ -147,6 +147,10 @@ mkdir -p "${STAGE}/wallpaper"
 cp -a "${ROOT}/assets/wallpaper/bunny-glow.png" "${STAGE}/wallpaper/bunny-glow.png"
 [[ -f "${ROOT}/assets/wallpaper/bunny-desktop.png" ]] && cp -a "${ROOT}/assets/wallpaper/bunny-desktop.png" "${STAGE}/wallpaper/bunny-desktop.png"
 [[ -f "${ROOT}/assets/wallpaper/bunny-game-mode.png" ]] && cp -a "${ROOT}/assets/wallpaper/bunny-game-mode.png" "${STAGE}/wallpaper/bunny-game-mode.png"
+for wp in kidmode-morning kidmode-night kidmode-clouds; do
+  [[ -f "${ROOT}/assets/wallpaper/${wp}.png" ]] && cp -a "${ROOT}/assets/wallpaper/${wp}.png" "${STAGE}/wallpaper/${wp}.png"
+done
+[[ -f "${ROOT}/assets/wallpaper/kidmode-morning.png" ]] || die "missing the kid mode wallpapers"
 
 # --- the startup jingle ----------------------------------------------------------
 mkdir -p "${STAGE}/sounds"

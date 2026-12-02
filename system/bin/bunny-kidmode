@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  bunny-kidmode - the Kid Mode launcher bridge.
+#
+#  Kid Mode is the default session (Ava, Dec 1 2026): a big-tile, all-ages
+#  launcher with its own wallpaper that follows the bedtime clock.  This
+#  bridge is to the kid launcher what bunny-taskbar is to the desktop dock:
+#
+#    * serves a fixed whitelist of kidmode paths (no traversal),
+#    * binds 127.0.0.1 only and rejects any other Host header,
+#    * launches only the allowlisted apps, with nothing the child types ever
+#      reaching a shell,
+#    * has no lockout and no time-out anywhere: bedtime changes the
+#      wallpaper and Bun Bun's voice, never what the child may do.
+#
+#  The grown-ups' exit is a long-press in the bottom-left corner, wired to a
+#  single whitelisted command (switch back to the desktop).  No PIN invents
+#  itself until Ava asks for one.
+# =============================================================================
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+DEFAULT_PORT = 8434
+DEFAULT_UI = Path(os.environ.get("BUNNY_PANEL_UI", "/opt/bunny/panel/ui")) / "kidmode"
+SETTINGS_FILE = Path(os.environ.get("BUNNY_SETTINGS", "/etc/bunny/settings.json"))
+ALLOW_FILE = Path(os.environ.get("BUNNY_KIDMODE_ALLOW", "/etc/bunny/kidmode.json"))
+
+DEFAULT_BEDTIME_HOUR = 20
+DEFAULT_MORNING_HOUR = 7
+
+# The kid allowlist: only what a child should reach, and only through fixed
+# candidate lists.  /etc/bunny/kidmode.json can add or replace tiles; it can
+# never widen the command form (a candidate list, no user input).
+APP_LAUNCHERS = {
+    "bunbun": {"name": "Bun Bun", "candidates": ("bunny-panel",), "args": ("--view=bunbun",)},
+    "games": {"name": "Games", "candidates": ("steam",)},
+    "draw": {"name": "Draw", "candidates": ("kolourpaint", "krita", "gpaint")},
+    "music": {"name": "Music", "candidates": ("elisa", "totem", "vlc")},
+}
+DEFAULT_APPS = ("bunbun", "games", "draw", "music")
+
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/css/kidmode.css": ("css/kidmode.css", "text/css; charset=utf-8"),
+    "/js/kidmode.js": ("js/kidmode.js", "application/javascript; charset=utf-8"),
+    "/img/morning.png": ("img/kidmode-morning.png", "image/png"),
+    "/img/night.png": ("img/kidmode-night.png", "image/png"),
+    "/img/clouds.png": ("img/kidmode-clouds.png", "image/png"),
+}
+
+
+def log(message: str) -> None:
+    sys.stderr.write("[bunny-kidmode] %s\n" % message)
+    sys.stderr.flush()
+
+
+def load_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def read_kidmode_settings() -> dict:
+    """Bedtime window + allowlist, from the settings tree and the allow file.
+
+    Bedtime hours live in the settings (sessiond-managed); the allow file is
+    the optional hand-tuned app list.  Nothing here is writable by callers.
+    """
+    tree = (load_json(SETTINGS_FILE).get("kidmode") or {})
+    allow = load_json(ALLOW_FILE)
+    try:
+        bedtime = int(tree.get("bedtime_hour", DEFAULT_BEDTIME_HOUR))
+    except (TypeError, ValueError):
+        bedtime = DEFAULT_BEDTIME_HOUR
+    try:
+        morning = int(tree.get("morning_hour", DEFAULT_MORNING_HOUR))
+    except (TypeError, ValueError):
+        morning = DEFAULT_MORNING_HOUR
+    if not (0 <= bedtime <= 23):
+        bedtime = DEFAULT_BEDTIME_HOUR
+    if not (0 <= morning <= 23):
+        morning = DEFAULT_MORNING_HOUR
+    apps = allow.get("apps", tree.get("apps"))
+    if isinstance(apps, list) and apps:
+        keys = tuple(str(a) for a in apps if str(a) in APP_LAUNCHERS)
+    else:
+        keys = DEFAULT_APPS
+    return {
+        "bedtime_hour": bedtime,
+        "morning_hour": morning,
+        "apps": [{"key": k, "name": APP_LAUNCHERS[k]["name"]} for k in keys],
+    }
+
+
+def day_night(now: time.struct_time | None = None) -> str:
+    cfg = read_kidmode_settings()
+    hour = now.tm_hour if now is not None else time.localtime().tm_hour
+    bedtime, morning = cfg["bedtime_hour"], cfg["morning_hour"]
+    if bedtime == morning:
+        return "day"
+    if hour >= bedtime or hour < morning:
+        return "night"
+    return "day"
+
+
+def launch_app(key: str) -> bool:
+    spec = APP_LAUNCHERS.get(str(key))
+    if not spec:
+        return False
+    for candidate in spec["candidates"]:
+        path = shutil.which(candidate)
+        if path:
+            subprocess.Popen(
+                [path, *spec.get("args", ())],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return True
+    return False
+
+
+def switch_to_desktop() -> tuple[bool, str]:
+    """The grown-ups' exit: one whitelisted command, nothing user-supplied."""
+    ctl = shutil.which("bunnyctl") or "/usr/local/bin/bunnyctl"
+    if not os.path.exists(ctl):
+        return False, "bunnyctl not found"
+    try:
+        proc = subprocess.run([ctl, "switch-mode", "desktop"], capture_output=True, text=True,
+                              timeout=15)
+    except subprocess.TimeoutExpired:
+        return False, "bunnyctl timed out"
+    if proc.returncode == 0:
+        return True, "switching to the desktop session"
+    detail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:]
+    return False, detail[0] if detail else "bunnyctl failed (%d)" % proc.returncode
+
+
+def make_handler(ui: Path):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "bunny-kidmode"
+
+        def _blocked(self) -> bool:
+            host = self.headers.get("Host", "").split(":", 1)[0]
+            return host not in ("127.0.0.1", "localhost")
+
+        def _send_bytes(self, body: bytes, ctype: str, code: int = 200) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802 (http.server API)
+            if self._blocked():
+                self.send_error(403)
+                return
+            path = self.path.split("?", 1)[0].split("#", 1)[0]
+            if path == "/api/state":
+                cfg = read_kidmode_settings()
+                body = json.dumps({
+                    "mode": "kidmode",
+                    "day_night": day_night(),
+                    "bedtime_hour": cfg["bedtime_hour"],
+                    "morning_hour": cfg["morning_hour"],
+                    "apps": cfg["apps"],
+                }).encode()
+                self._send_bytes(body, "application/json; charset=utf-8")
+                return
+            entry = STATIC.get(path)
+            if entry is None:
+                self.send_error(404)
+                return
+            target = ui / entry[0]
+            try:
+                self._send_bytes(target.read_bytes(), entry[1])
+            except OSError:
+                self.send_error(404)
+                return
+
+        def do_POST(self) -> None:  # noqa: N802 (http.server API)
+            if self._blocked():
+                self.send_error(403)
+                return
+            path = self.path.split("?", 1)[0]
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            payload = {}
+            if length:
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                except (ValueError, UnicodeDecodeError):
+                    payload = {}
+            if path == "/api/launch":
+                ok = launch_app(payload.get("app", ""))
+                self._send_bytes(
+                    json.dumps({"ok": ok}).encode(),
+                    "application/json; charset=utf-8",
+                    200 if ok else 404,
+                )
+                if not ok:
+                    log("launch refused: %r is not on the kid allowlist" % payload.get("app"))
+                return
+            if path == "/api/exit":
+                ok, detail = switch_to_desktop()
+                self._send_bytes(
+                    json.dumps({"ok": ok, "detail": detail}).encode(),
+                    "application/json; charset=utf-8",
+                    200 if ok else 500,
+                )
+                log("exit requested: %s" % detail)
+                return
+            self.send_error(404)
+
+        def log_message(self, fmt: str, *args) -> None:  # quiet by default
+            return
+
+    return Handler
+
+
+def open_kiosk(port: int) -> bool:
+    """Full-screen the kid launcher in the first browser we can find."""
+    url = "http://127.0.0.1:%d/" % port
+    for name, args in (
+        ("chromium", ["--kiosk", "--noerrdialogs", "--disable-infobars",
+                      "--disable-session-crashed-bubble", "--start-fullscreen", url]),
+        ("chromium-browser", ["--kiosk", "--noerrdialogs", url]),
+        ("google-chrome-stable", ["--kiosk", "--noerrdialogs", url]),
+        ("firefox", ["--kiosk", url]),
+        ("epiphany", ["--application-mode", url]),
+    ):
+        path = shutil.which(name)
+        if path:
+            subprocess.Popen([path, *args], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+            log("kiosk browser: %s" % name)
+            return True
+    log("no browser found for the kiosk; serving anyway")
+    return False
+
+
+def serve_forever(ui: Path, port: int, kiosk: bool) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ui))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    if kiosk:
+        threading.Timer(0.8, lambda: open_kiosk(port)).start()
+    return server
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Bun Bun OS kid launcher bridge")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--ui", type=Path, default=DEFAULT_UI)
+    parser.add_argument("--kiosk", action="store_true",
+                        help="open the kid launcher full-screen after serving")
+    parser.add_argument("--serve-only", action="store_true",
+                        help="run the local server, do not open a browser window (dev)")
+    args = parser.parse_args()
+
+    if not args.ui.is_dir():
+        log("kidmode UI missing at %s; run bunny-update-payload (it lands the ui tree)"
+            % args.ui)
+    cfg = read_kidmode_settings()
+    log("kid mode: %s tiles, bedtime %02d:00, morning %02d:00, now %s"
+        % (len(cfg["apps"]), cfg["bedtime_hour"], cfg["morning_hour"], day_night()))
+    serve_forever(args.ui, args.port, kiosk=args.kiosk and not args.serve_only)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

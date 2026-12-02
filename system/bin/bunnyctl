@@ -94,9 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("sessions", help="available session names")
 
     p_mode = sub.add_parser("set-mode", help="persist the default session mode")
-    p_mode.add_argument("mode", choices=["gaming", "desktop"])
+    p_mode.add_argument("mode", choices=["kidmode", "gaming", "desktop"])
     p_switch = sub.add_parser("switch-mode", help="switch now (restarts SDDM)")
-    p_switch.add_argument("mode", choices=["gaming", "desktop"])
+    p_switch.add_argument("mode", choices=["kidmode", "gaming", "desktop"])
 
     p_set = sub.add_parser("set", help="update settings, e.g. ai.hint_level=helpful")
     p_set.add_argument("pairs", nargs="+", metavar="key=value")
