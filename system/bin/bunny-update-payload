@@ -707,11 +707,7 @@ def install_extras(top):
 
     tsrc = os.path.join(top, "decky-theme", "bunny-cute")
     if os.path.isdir(tsrc):
-        deck = None
-        try:
-            deck = pwd.getpwnam("deck")
-        except KeyError:
-            pass
+        deck = _find_desktop_user()
         if deck is not None:
             try:
                 home_dest = os.path.join(deck.pw_dir, "homebrew", "themes", "bunny-cute")
@@ -735,7 +731,7 @@ def install_extras(top):
         except Exception:
             log("theme system mirror skipped (read-only /usr); home copy is live")
 
-UPDATER_REVISION = 6
+UPDATER_REVISION = 7
 SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
 
 SELTEST_UNIT = """[Unit]
@@ -750,6 +746,27 @@ RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 """
+
+def _find_desktop_user():
+    """The Game Mode theme lives under the homebrew dir of the human's account.
+    Stock SteamOS and stock Bazzite name that account "deck", but Bazzite lets
+    you pick your own username, so fall back to the first real human account
+    (uid >= 1000 with an existing home directory)."""
+    try:
+        return pwd.getpwnam("deck")
+    except KeyError:
+        pass
+    for pw in pwd.getpwall():
+        if pw.pw_uid < 1000:
+            continue
+        home = pw.pw_dir or ""
+        if not (home.startswith("/home/") or home.startswith("/var/home/")):
+            continue
+        if not os.path.isdir(home):
+            continue
+        return pw
+    return None
+
 
 def _enable_cssloader_theme(home_dest, deck):
     """CSS Loader only applies a theme whose config marks it active, and that
@@ -838,15 +855,11 @@ def heal_wiring(cur, args):
     did the wiring step, without downloading the payload again."""
     log("wiring heal: theme enable + desktop wiring for %s" % (cur or "unknown"))
     top = find_staged_tree(args.state_dir, cur)
-    deck = None
-    try:
-        deck = pwd.getpwnam("deck")
-    except KeyError:
-        pass
+    deck = _find_desktop_user()
     did = False
     # 1. the Game Mode theme + its enable flag
     if deck is None:
-        log("wiring heal: no deck user on this system; theme skipped")
+        log("wiring heal: no desktop user account found; theme skipped")
     else:
         home_dest = os.path.join(deck.pw_dir, "homebrew", "themes", "bunny-cute")
         theme_srcs = []
