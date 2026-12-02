@@ -144,21 +144,32 @@ kidmode_bin=""
 for cand in /usr/local/bin/bunny-kidmode /usr/bin/bunny-kidmode; do
   [[ -x "$cand" ]] && { kidmode_bin="$cand"; break; }
 done
-kidmode_ui="/opt/bunny/panel/ui/kidmode/index.html"
-if [[ -n "$kidmode_bin" && -f "$kidmode_ui" ]]; then
+kidmode_ui=""
+for cand in /opt/bunbun/panel/ui/kidmode/index.html /opt/bunny/panel/ui/kidmode/index.html; do
+  [[ -f "$cand" ]] && { kidmode_ui="$cand"; break; }
+done
+if [[ -n "$kidmode_bin" && -n "$kidmode_ui" ]]; then
   row kidmode PASS "Kid Mode launcher present ($kidmode_bin)"
 elif [[ -n "$kidmode_bin" ]]; then
-  row kidmode FAIL "bridge present but the kid UI missing ($kidmode_ui)"
+  row kidmode FAIL "bridge present but the kid UI missing (checked /opt/bunbun and /opt/bunny)"
 else
   row kidmode FAIL "bunny-kidmode bridge missing from /usr/local/bin"
+fi
+
+if ! ( : > "$OUT" ) 2>/dev/null; then
+  mkdir -p "$HOME/.cache" 2>/dev/null
+  OUT="$HOME/.cache/bunny-selftest.json"
 fi
 
 python3 - "$OUT" "${ROWS[@]}" <<'PY'
 import json, sys, time
 out = sys.argv[1]
 rows = [dict(zip(("check", "status", "detail"), r.split("|", 2))) for r in sys.argv[2:]]
-json.dump({"checked_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-           "results": rows}, open(out, "w"), indent=1)
+try:
+    json.dump({"checked_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               "results": rows}, open(out, "w"), indent=1)
+except OSError as e:
+    print("[selftest] note: could not write the report file (%s); the summary above is still accurate" % e, file=sys.stderr)
 PY
 printf '[selftest] %d passed, %d failed, %d warned; details in %s\n' "$pass" "$fail" "$warn" "$OUT"
 exit 0

@@ -31,7 +31,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 DEFAULT_PORT = 8434
-DEFAULT_UI = Path(os.environ.get("BUNNY_PANEL_UI", "/opt/bunny/panel/ui")) / "kidmode"
+def _resolve_ui_dir():
+    # The UI can live under /opt/bunbun (updater layout) or /opt/bunny (older
+    # installs); an explicit BUNNY_PANEL_UI always wins.
+    cands = []
+    env = os.environ.get("BUNNY_PANEL_UI")
+    if env:
+        cands.append(Path(env) / "kidmode")
+    cands.append(Path("/opt/bunbun/panel/ui") / "kidmode")
+    cands.append(Path("/opt/bunny/panel/ui") / "kidmode")
+    for c in cands:
+        if (c / "index.html").is_file():
+            return c
+    return cands[-1] if cands else Path("/opt/bunbun/panel/ui/kidmode")
+
+DEFAULT_UI = _resolve_ui_dir()
 SETTINGS_FILE = Path(os.environ.get("BUNNY_SETTINGS", "/etc/bunny/settings.json"))
 ALLOW_FILE = Path(os.environ.get("BUNNY_KIDMODE_ALLOW", "/etc/bunny/kidmode.json"))
 
