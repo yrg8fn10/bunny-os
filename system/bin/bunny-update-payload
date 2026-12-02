@@ -735,7 +735,7 @@ def install_extras(top):
         except Exception:
             log("theme system mirror skipped (read-only /usr); home copy is live")
 
-UPDATER_REVISION = 5
+UPDATER_REVISION = 6
 SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
 
 SELTEST_UNIT = """[Unit]
@@ -1178,6 +1178,12 @@ def main():
     # Her ears: the whisper model beside the brain's models, the CLI joining
     # the other helpers on PATH.
     ssrc = os.path.join(top, "stt")
+    if not os.path.isdir(ssrc):
+        # The landing step (update path) moves stt into the lib tree before
+        # this section runs; fall back there so her ears still install.
+        ssrc = os.path.join(args.lib_dir, "stt")
+    if not os.path.isdir(ssrc):
+        log("ears install skipped: no stt payload found")
     if os.path.isdir(ssrc):
         try:
             sdst = os.path.join(args.share_dir, "stt")
