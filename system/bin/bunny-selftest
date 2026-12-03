@@ -28,7 +28,7 @@ row() { # name status detail
 # the deck user's home (first human account)
 DECK_HOME=""
 while IFS=: read -r _ _ uid _ _ home _; do
-  if [[ "$uid" -ge 1000 && "$home" == /home/* ]]; then DECK_HOME="$home"; break; fi
+  if [[ "$uid" -ge 1000 && ( "$home" == /home/* || "$home" == /var/home/* ) ]]; then DECK_HOME="$home"; break; fi
 done < /etc/passwd
 
 HB="${DECK_HOME:-/home/deck}/homebrew"
@@ -154,6 +154,34 @@ elif [[ -n "$kidmode_bin" ]]; then
   row kidmode FAIL "bridge present but the kid UI missing (checked /opt/bunbun and /opt/bunny)"
 else
   row kidmode FAIL "bunny-kidmode bridge missing from /usr/local/bin"
+fi
+
+# --- live-state rows: what is actually on screen, not just on disk ----------
+# These rows can only FAIL when a desktop session is visible; from SSH or a
+# boot service the session is invisible and the row warns instead.
+session=0
+if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]; then session=1; fi
+if (( ! session )); then
+  for rtd in /run/user/[0-9]*; do
+    [[ -d "$rtd" ]] || continue
+    if compgen -G "$rtd/wayland-*" >/dev/null 2>&1; then session=1; break; fi
+  done
+fi
+if (( session )); then
+  if pgrep -f "bunny-taskbar" >/dev/null 2>&1; then
+    row taskbar_live PASS "the dock is running in the live desktop session"
+  else
+    row taskbar_live FAIL "a desktop session is live but the dock process is not running"
+  fi
+  wp_cfg="${DECK_HOME:-/var/home/user}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  if [[ -f "$wp_cfg" ]] && grep -qi "bunny" "$wp_cfg" 2>/dev/null; then
+    row wallpaper_live PASS "the Plasma wallpaper points at a Bunny OS image"
+  else
+    row wallpaper_live FAIL "the Plasma wallpaper is not a Bunny OS image (stock desktop look)"
+  fi
+else
+  row taskbar_live WARN "no live desktop session visible; run in Desktop Mode for the real answer"
+  row wallpaper_live WARN "no live desktop session visible; wallpaper check skipped"
 fi
 
 if ! ( : > "$OUT" ) 2>/dev/null; then

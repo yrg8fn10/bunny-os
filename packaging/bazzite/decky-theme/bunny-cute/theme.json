@@ -3,8 +3,8 @@
   "author": "OSAGON Research",
   "target": "SP",
   "manifest_version": 8,
-  "version": "v2.0",
-  "description": "Bun Bun's kid-friendly Game Mode for all ages: the bunny night valley stays gamer-dark underneath, while squishy focus pops, extra-round shapes, plum-glass menus, pink primary buttons and her ears on every loading screen make it feel like Bun Bun welcoming you in. Cute and comforting first, fast and focused still.",
+  "version": "v2.1",
+  "description": "Bun Bun's kid-friendly Game Mode for all ages: the bunny night valley stays gamer-dark underneath, while squishy focus pops, extra-round shapes, plum-glass menus, pink primary buttons and her ears on every loading screen make it feel like Bun Bun welcoming you in. v2.1 widens the overhaul: buttons, side panels, dialogs, context menus, sliders and progress bars all wear the pastel.",
   "inject": {
     "shared.css": [
       "SP"

@@ -14,7 +14,13 @@
 # =============================================================================
 set -Eeuo pipefail
 
-UI_DIR="${BUNNY_PANEL_UI:-/opt/bunny/panel/ui}"
+if [[ -n "${BUNNY_PANEL_UI:-}" ]]; then
+  UI_DIR="${BUNNY_PANEL_UI}"
+elif [[ -f /opt/bunbun/panel/ui/index.html ]]; then
+  UI_DIR="/opt/bunbun/panel/ui"
+else
+  UI_DIR="/opt/bunny/panel/ui"
+fi
 UI_FILE="${UI_DIR}/index.html"
 NATIVE_SHELL="${BUNNY_PANEL_SHELL:-/usr/lib/bunny/panel-shell}"
 BRIDGE="${BUNNY_PANEL_BRIDGE:-/usr/local/bin/bunny-panel-bridge}"

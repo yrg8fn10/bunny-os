@@ -1253,6 +1253,45 @@ def main():
         except Exception as e:
             log("desktop theme helper update skipped: %r" % e)
 
+    # The desktop look must be APPLIED, not just shipped: an upgraded Deck
+    # never runs bunny-session (the ISO session script), so the wallpaper and
+    # accent only land when something calls the helper. Do it live now for the
+    # detected desktop user; the rewire autostart covers every later login.
+    theme_helper = os.path.join(args.bin_dir, "bunny-desktop-theme")
+    if os.path.isfile(theme_helper):
+        deck = _find_desktop_user()
+        if deck is None:
+            log("desktop look: no desktop user account found; skipped")
+        else:
+            rtd = "/run/user/%d" % deck.pw_uid
+            if not os.path.isdir(rtd):
+                log("desktop look waits for the next login (autostart wired)")
+            else:
+                try:
+                    state_log = os.path.join(deck.pw_dir, ".local", "state",
+                                             "bunny", "desktop-theme.log")
+                    prev = 0
+                    try:
+                        prev = os.path.getsize(state_log)
+                    except OSError:
+                        pass
+                    subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                                    "XDG_RUNTIME_DIR=" + rtd, theme_helper],
+                                   capture_output=True, timeout=90)
+                    applied = False
+                    try:
+                        with open(state_log, "rb") as fh:
+                            fh.seek(max(0, prev - 1))
+                            applied = b"wallpaper applied" in fh.read()
+                    except OSError:
+                        pass
+                    if applied:
+                        log("desktop look applied live for %s" % deck.pw_name)
+                    else:
+                        log("desktop look attempted for %s; wallpaper verdict unconfirmed" % deck.pw_name)
+                except Exception as e:
+                    log("desktop look live-apply skipped: %r" % e)
+
     # Boot self-test: ships in the payload, lands next to the other helpers,
     # and runs once at every boot so a missing theme or overlay is caught.
     selftest_src = os.path.join(top, "bin", "bunny-selftest")

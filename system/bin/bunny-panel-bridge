@@ -33,7 +33,22 @@ from urllib.parse import unquote, urlparse
 LOG = logging.getLogger("bunny-bridge")
 MAX_BODY = 64 * 1024
 DEFAULT_SOCKET = Path(os.environ.get("BUNNY_SOCKET", "/run/bunny/sessiond.sock"))
-DEFAULT_UI = Path(os.environ.get("BUNNY_PANEL_UI", "/opt/bunny/panel/ui"))
+def _resolve_panel_ui_dir():
+    # /opt/bunbun (updater layout) first on a miss; an explicit
+    # BUNNY_PANEL_UI always wins.
+    cands = []
+    env = os.environ.get("BUNNY_PANEL_UI")
+    if env:
+        cands.append(Path(env))
+    cands.append(Path("/opt/bunbun/panel/ui"))
+    cands.append(Path("/opt/bunny/panel/ui"))
+    for c in cands:
+        if (c / "index.html").is_file():
+            return c
+    return Path("/opt/bunbun/panel/ui")
+
+
+DEFAULT_UI = _resolve_panel_ui_dir()
 
 
 def _build_info() -> dict:

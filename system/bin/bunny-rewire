@@ -44,6 +44,21 @@ X-KDE-autostart-phase=desktop
 EOF
 info "autostart: bunny-taskbar.desktop"
 
+# The desktop look: wallpaper + accent colour. On an ISO install bunny-session
+# applies it after Plasma starts; an upgraded Deck never runs that script, so
+# autostart the helper directly. Idempotent and best effort.
+put "${DESTDIR}${AUTOSTART_DIR}/bunny-desktop-theme.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Bunny desktop theme
+Comment=Applies the Bunny OS wallpaper and accent at login
+Exec=${BIN}/bunny-desktop-theme
+Terminal=false
+Categories=Utility;
+X-KDE-autostart-phase=desktop
+EOF
+info "autostart: bunny-desktop-theme.desktop"
+
 # The first-boot wizard: wired only while setup is still pending.
 if [[ ! -f "${DESTDIR}/var/lib/bunny/.oobe-done" && ! -f /var/lib/bunny/.oobe-done ]]; then
   put "${DESTDIR}${AUTOSTART_DIR}/bunny-os-setup.desktop" <<EOF

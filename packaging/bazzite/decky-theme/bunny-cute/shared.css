@@ -238,3 +238,101 @@ body {
   0%, 100% { filter: brightness(1); }
   50%      { filter: brightness(1.16); }
 }
+
+/* ============================================================
+   v2.1 - the full-overhaul groundwork (Dec 2 2026, overnight 11)
+   Ava's ask: overhaul the ENTIRE Game Mode UI, buttons and side
+   panels included, plus the desktop mode. Same contract as the
+   rest of this file: substring-matched class names so Steam's
+   hash suffixes never break us, !important everywhere, and every
+   rule readable at a glance. Groundwork now, screenshot-tuned
+   next.
+   ============================================================ */
+
+/* --- buttons: every Steam button gets the squishy pastel touch --- */
+[class*="basicbutton_"],
+[class*="GamepadDialogButton"],
+[class*="gamepaddialog_Button"],
+[class*="ConfirmDialogButton"],
+[class*="ButtonsContainer"] button {
+  border-radius: 14px !important;
+  background: linear-gradient(180deg, rgba(255,179,217,0.32), rgba(186,167,255,0.24)) !important;
+  color: #ffeaf6 !important;
+  border: 1px solid rgba(255,179,217,0.45) !important;
+  transition: filter 0.15s ease !important;
+}
+[class*="basicbutton_"]:hover,
+[class*="GamepadDialogButton"]:hover {
+  filter: brightness(1.18) saturate(1.1) !important;
+}
+/* The primary action (Play, OK, Continue) reads loudest: solid pink */
+[class*="GamepadDialogPrimaryButton"],
+[class*="basicbutton_Active"],
+button[class*="primary"] {
+  background: linear-gradient(180deg, #ff9ed2 0%, #e07bb8 100%) !important;
+  color: #3a1030 !important;
+  font-weight: 600 !important;
+}
+
+/* --- side panels + quick access: plum glass with a pink rim --- */
+[class*="quickaccess_"],
+[class*="quickaccess_Window"],
+[class*="sidebar_"],
+[class*="GamepadDropdown"],
+[class*="Panel_Window"] {
+  background: rgba(36, 22, 51, 0.86) !important;
+  border: 1px solid rgba(255,179,217,0.30) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 10px 34px rgba(255,179,217,0.16) !important;
+}
+
+/* --- dialogs, settings rows and dropdowns: soft cards, not slabs --- */
+[class*="gamepaddialog_"],
+[class*="GamepadDialog"],
+[class*="DialogBody"],
+[class*="settings_SettingsApp"] {
+  background-color: rgba(42, 26, 60, 0.92) !important;
+  border-radius: 18px !important;
+}
+[class*="gamepaddialog_Field"],
+[class*="GamepadDialogRow"],
+[class*="settings_SettingsPanelSectionPanel"] {
+  border-radius: 14px !important;
+  background: rgba(255,179,217,0.07) !important;
+}
+[class*="gamepaddialog_Field"]:hover,
+[class*="GamepadDialogRow"]:hover {
+  background: rgba(255,179,217,0.14) !important;
+}
+
+/* --- context menus + tooltips: rounded, plum, pink edge --- */
+[class*="contextmenu_"],
+[class*="ContextMenu"],
+[class*="Tooltip_"],
+[class*="dropdownmenu_"] {
+  background: rgba(36, 22, 51, 0.94) !important;
+  border: 1px solid rgba(255,179,217,0.35) !important;
+  border-radius: 12px !important;
+}
+
+/* --- sliders + toggles: pink track fill, round knobs --- */
+[class*="slider_SliderPanel"],
+[class*="gamepadslider_"],
+input[type="range"] {
+  accent-color: #ff9ed2 !important;
+}
+[class*="toggle_Switch"],
+[class*="gamepadtoggle_"] {
+  border-radius: 999px !important;
+}
+
+/* --- progress + loading: pink fill so wait screens feel hers --- */
+[class*="progress_"],
+[class*="ProgressBar"],
+[class*="loadingloading_BlueProgressBar"] {
+  background: linear-gradient(90deg, #ff9ed2, #baa7ff) !important;
+}
+
+/* --- desktop mode groundwork: rounder KDE buttons ride the accent
+       colour bunny-desktop-theme already sets; the full desktop cute
+       pass lands with the next session's screenshot pass. --- */

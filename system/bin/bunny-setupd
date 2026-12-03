@@ -827,6 +827,9 @@ def main(argv: list[str] | None = None) -> int:
                              "no SDDM drop-in, no session restart")
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args(argv)
+    if (str(args.ui) == "/opt/bunny/panel/ui" and not args.ui.is_dir()
+            and Path("/opt/bunbun/panel/ui").is_dir()):
+        args.ui = Path("/opt/bunbun/panel/ui")
 
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,

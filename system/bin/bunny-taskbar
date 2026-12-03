@@ -30,7 +30,23 @@ from pathlib import Path
 
 LOG = logging.getLogger("bunny-taskbar")
 MAX_BODY = 4 * 1024
-DEFAULT_UI = Path(os.environ.get("BUNNY_PANEL_UI", "/opt/bunny/panel/ui")) / "taskbar"
+def _resolve_ui_dir(sub):
+    # The UI can live under /opt/bunbun (updater layout) or /opt/bunny (ISO
+    # layout); an explicit BUNNY_PANEL_UI always wins. Without a match the
+    # updater layout wins the default: it is what ships today.
+    cands = []
+    env = os.environ.get("BUNNY_PANEL_UI")
+    if env:
+        cands.append(Path(env) / sub)
+    cands.append(Path("/opt/bunbun/panel/ui") / sub)
+    cands.append(Path("/opt/bunny/panel/ui") / sub)
+    for c in cands:
+        if (c / "index.html").is_file():
+            return c
+    return Path("/opt/bunbun/panel/ui") / sub
+
+
+DEFAULT_UI = _resolve_ui_dir("taskbar")
 DEFAULT_PORT = 8433
 RULE_DESCRIPTION = "Bunny taskbar dock"
 
