@@ -336,3 +336,75 @@ input[type="range"] {
 /* --- desktop mode groundwork: rounder KDE buttons ride the accent
        colour bunny-desktop-theme already sets; the full desktop cute
        pass lands with the next session's screenshot pass. --- */
+
+/* ============================================================
+   v2.2 - Ava's three surfaces (Dec 3 2026, overnight 12)
+   Ask: the three-dots/scene button, the search button and the
+   top icon row join the cute pass. Same contract as always:
+   substring-matched families, !important, no guessed exact
+   hashes. Proven containers are styled outright; the three
+   named surfaces ride labeled candidate families ( groundwork,
+   screenshot-tuned next, exactly like v2.1's first pass ).
+   ============================================================ */
+
+/* --- the three-dots / scene button and its footer row ---
+   Proven: the in-game footer and its buttons already round via
+   basicbutton/gamepadbutton. New groundwork candidates aim at
+   the ellipsis control itself. */
+[class*="footer_"] button,
+[class*="GamepadFooter"] button {
+  border-radius: 14px !important;
+}
+[class*="Ellipsis"],
+[class*="MoreOptions"],
+[class*="threedot"],
+[class*="ThreeDot"] {
+  border-radius: 50% !important;
+  background: rgba(255, 179, 217, 0.22) !important;
+  transition: transform 120ms ease, background 120ms ease !important;
+}
+[class*="Ellipsis"]:hover,
+[class*="MoreOptions"]:hover,
+[class*="threedot"]:hover,
+[class*="ThreeDot"]:hover {
+  background: rgba(255, 154, 191, 0.45) !important;
+  transform: scale(1.06) !important;
+}
+/* Scene-switcher chips (the rows the three-dots opens) go plum glass. */
+[class*="gamescope"] [class*="Chips"],
+[class*="SceneSwitcher"],
+[class*="gameswitcher_"] {
+  border-radius: 20px !important;
+  background: linear-gradient(180deg, rgba(42, 26, 56, 0.82), rgba(74, 63, 122, 0.76)) !important;
+}
+
+/* --- the search button and search field ---
+   Proven container family from v2.1 plus labeled candidates for
+   the library search pill itself. */
+[class*="gamelistsearchfield_"],
+[class*="searchfield_"],
+[class*="SearchBar"],
+[class*="TextInput"] [class*="Search"] {
+  border-radius: 999px !important;
+  background: linear-gradient(180deg, rgba(255, 179, 217, 0.20), rgba(186, 167, 255, 0.16)) !important;
+  border-color: rgba(255, 154, 191, 0.5) !important;
+}
+[class*="gamelistsearchfield_"] [class*="SearchIcon"],
+[class*="searchfield_"] svg {
+  filter: hue-rotate(280deg) saturate(1.3) brightness(1.15) !important;
+}
+
+/* --- the top icon row (status icons + user chip) ---
+   Soft pink chip behind each status icon so the row reads hers
+   without hurting contrast. */
+[class*="StatusIcon"],
+[class*="StatusIcons"],
+[class*="gamepadheader_"] [class*="icon"],
+[class*="libraryheader_"] svg,
+[class*="gamepadui_TopBar"] svg {
+  filter: drop-shadow(0 0 6px rgba(255, 154, 191, 0.55)) !important;
+}
+[class*="gamepadui_TopBar"],
+[class*="libraryheader_"] {
+  background: linear-gradient(180deg, rgba(74, 35, 56, 0.55), rgba(74, 35, 56, 0)) !important;
+}

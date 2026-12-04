@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""bunny-css-doctor - diagnose (and optionally heal) CSS Loader injection.
+
+The root cause we logged on Dec 3 (Ava's journalctl): Decky Loader's CSS
+Loader plugin is alive and retries every 5s, but EVERY Runtime.evaluate
+call into Steam's CEF times out (codes 14-17, >5s), the hook cannot attach
+to Steam's main UI tab, it lands on an SP-Overlay / about:blank tab
+instead, and its cleanup raises ``ValueError: list.remove`` in
+css_browserhook.py (an upstream css-loader bug, fixed in css-loader
+1.1.1+). Theme files installed, injection never reached the screen.
+
+Why it happens: Steam's UI is still warming up (or paused behind the boot
+splash) when the loader makes its first passes; the evaluate queue backs
+up past the 5s cap; every later pass repeats until Steam's UI is actually
+serving CEF. The upstream cleanup bug then spams errors on each pass.
+
+The heal: once Steam's UI is actually up, restart the Decky loader
+service (plugin_loader) so it re-runs its injection passes against a warm
+UI. This is the community-standard remedy for stuck injection.
+
+Modes:
+  bunny-css-doctor              check only; prints PASS/WARN/FAIL
+  bunny-css-doctor --fix        check; if FAILing, restart plugin_loader
+                                (needs root; the updater runs us as root)
+                                and re-check once
+Exit code: 0 = PASS/WARN, 1 = FAIL, 2 = cannot tell (no journal/journalctl).
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+WINDOW_MIN = 45          # how far back we read the journal, minutes
+ACTIVE_WINDOW_S = 120    # a timeout within this window = an active loop
+
+
+def journal_lines(minutes: int) -> str:
+    if not shutil.which("journalctl"):
+        return ""
+    try:
+        out = subprocess.run(
+            ["journalctl", "-u", "plugin_loader.service", "-u", "PluginLoader",
+             "--since", f"-{minutes} min", "--no-pager", "-o", "short-iso"],
+            capture_output=True, text=True, timeout=30,
+        )
+        return out.stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def parse(lines: str) -> dict:
+    timeouts: list[datetime] = []
+    hook_errors = 0
+    attaches = 0
+    for line in lines.splitlines():
+        stamp = None
+        m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})", line)
+        if m:
+            try:
+                stamp = datetime.fromisoformat(m.group(1)).replace(tzinfo=timezone.utc)
+            except ValueError:
+                stamp = None
+        if "Runtime.evaluate" in line and ("timed out" in line.lower() or "timeout" in line.lower()):
+            timeouts.append(stamp)
+        if "css_browserhook" in line and "ValueError" in line:
+            hook_errors += 1
+        if "attached" in line.lower() and "css" in line.lower():
+            attaches += 1
+    return {"timeouts": timeouts, "hook_errors": hook_errors, "attaches": attaches}
+
+
+def steam_ui_alive() -> bool:
+    """Steam's UI process actually running (the thing injection targets)."""
+    probe = subprocess.run(["pgrep", "-f", "steam.*gamepadui|steamwebhelper"],
+                           capture_output=True, text=True)
+    return probe.returncode == 0 and probe.stdout.strip() != ""
+
+
+def restart_plugin_loader() -> bool:
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        out = subprocess.run(["systemctl", "restart", "plugin_loader.service"],
+                             capture_output=True, timeout=30)
+        return out.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="CSS Loader injection doctor")
+    ap.add_argument("--fix", action="store_true",
+                    help="restart plugin_loader when injection is stuck")
+    args = ap.parse_args()
+
+    lines = journal_lines(WINDOW_MIN)
+    if not lines.strip():
+        print("WARN cssloader: no plugin_loader journal in the last "
+              f"{WINDOW_MIN} min (maybe never started, or journal empty)")
+        return 2
+    data = parse(lines)
+    now = datetime.now(timezone.utc)
+    recent = [t for t in data["timeouts"]
+              if t is not None and (now - t).total_seconds() <= ACTIVE_WINDOW_S]
+    n_all = len(data["timeouts"])
+    verdict = "PASS"
+    if recent:
+        verdict = "FAIL"
+    elif n_all:
+        verdict = "WARN"
+    print(f"{verdict} cssloader: {n_all} Runtime.evaluate timeout(s) in "
+          f"{WINDOW_MIN} min, {len(recent)} in the last {ACTIVE_WINDOW_S}s, "
+          f"{data['hook_errors']} hook cleanup error(s), "
+          f"{data['attaches']} successful attach line(s), "
+          f"steam_ui={'up' if steam_ui_alive() else 'down'}")
+    if verdict != "FAIL":
+        return 0
+    if not args.fix:
+        print("FAIL cssloader: injection stuck in a timeout loop; "
+              "rerun with --fix (as root) to restart the Decky loader")
+        return 1
+    if not restart_plugin_loader():
+        print("FAIL cssloader: could not restart plugin_loader "
+              "(are we root? is Decky installed as a system service?)")
+        return 1
+    print("NOTE cssloader: plugin_loader restarted; waiting 45s for re-injection")
+    time.sleep(45)
+    data2 = parse(journal_lines(3))
+    recent2 = [t for t in data2["timeouts"]
+               if t is not None and (now - t).total_seconds() <= 180]
+    if recent2:
+        print("FAIL cssloader: still timing out after the restart; "
+              "update Decky Loader (css-loader 1.1.1+ fixes the hook cleanup bug)")
+        return 1
+    print("PASS cssloader: injection healthy after the loader restart")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

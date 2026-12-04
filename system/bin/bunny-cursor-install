@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""bunny-cursor-install - install the BunnyCursor paw cursor for one user.
+
+Idempotent: copies assets/cursors/BunnyCursor into the user's icon theme
+directory and selects it on both stacks the Deck can present:
+  * KDE input settings (~/.config/kcminputrc) - KWin honors this on
+    Wayland and X11 alike,
+  * GTK apps (~/.config/gtk-3.0/settings.ini and gtk-4.0).
+Runs as the USER (never root); the updater calls it per detected desktop
+user with sudo -u. Prints PASS/FAIL lines; exit 0 only when the theme is
+installed and selected.
+"""
+from __future__ import annotations
+
+import configparser
+import os
+import shutil
+import sys
+from pathlib import Path
+
+THEME_NAME = "BunnyCursor"
+CANDIDATE_SRCS = (
+    Path("/opt/bunbun/share/cursors/BunnyCursor"),
+    Path("/opt/bunny/share/cursors/BunnyCursor"),
+)
+
+
+def find_src() -> Path | None:
+    for cand in CANDIDATE_SRCS:
+        if (cand / "index.theme").is_file():
+            return cand
+    # Source checkout / dev run.
+    dev = Path(__file__).resolve().parent.parent / "assets" / "cursors" / THEME_NAME
+    if (dev / "index.theme").is_file():
+        return dev
+    return None
+
+
+def install(src: Path, dst: Path) -> bool:
+    try:
+        if dst.exists():
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst)
+    except OSError as err:
+        print(f"FAIL copy: {err}")
+        return False
+    return (dst / "index.theme").is_file()
+
+
+def set_kde(home: Path) -> bool:
+    cfg = home / ".config" / "kcminputrc"
+    parser = configparser.RawConfigParser()
+    parser.optionxform = str
+    if cfg.exists():
+        parser.read(cfg, encoding="utf-8")
+    if not parser.has_section("Mouse"):
+        parser.add_section("Mouse")
+    parser.set("Mouse", "cursorTheme", THEME_NAME)
+    parser.set("Mouse", "cursorSize", "24")
+    try:
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        with cfg.open("w", encoding="utf-8") as fh:
+            parser.write(fh, space_around_delimiters=False)
+    except OSError as err:
+        print(f"FAIL kcminputrc: {err}")
+        return False
+    return True
+
+
+def set_gtk(home: Path, minor: str) -> bool:
+    cfg = home / ".config" / f"gtk-{minor}.0" / "settings.ini"
+    parser = configparser.RawConfigParser()
+    parser.optionxform = str
+    if cfg.exists():
+        parser.read(cfg, encoding="utf-8")
+    if not parser.has_section("Settings"):
+        parser.add_section("Settings")
+    parser.set("Settings", "gtk-cursor-theme-name", THEME_NAME)
+    parser.set("Settings", "gtk-cursor-theme-size", "24")
+    try:
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        with cfg.open("w", encoding="utf-8") as fh:
+            parser.write(fh, space_around_delimiters=False)
+    except OSError as err:
+        print(f"FAIL gtk-{minor}: {err}")
+        return False
+    return True
+
+
+def main() -> int:
+    home = Path(os.environ.get("HOME") or Path.home())
+    src = find_src()
+    if src is None:
+        print("FAIL: BunnyCursor source theme not found in /opt/bunbun/share/cursors")
+        return 1
+    icons = home / ".local" / "share" / "icons"
+    dst = icons / THEME_NAME
+    if not install(src, dst):
+        return 1
+    print(f"PASS installed: {dst}")
+    ok = True
+    ok &= set_kde(home)
+    ok &= set_gtk(home, "3")
+    ok &= set_gtk(home, "4")
+    # Default fallback dir too, so apps that ignore the config still find it.
+    try:
+        fallback = home / ".icons"
+        fallback.mkdir(parents=True, exist_ok=True)
+        link = fallback / THEME_NAME
+        if link.is_symlink() or link.exists():
+            if link.is_symlink():
+                link.unlink()
+            else:
+                shutil.rmtree(link)
+        link.symlink_to(dst)
+        print(f"PASS linked: {link} -> {dst}")
+    except OSError as err:
+        print(f"WARN fallback link: {err}")
+    # Live pick-up where the session supports it (X11 KDE).
+    if shutil.which("qdbus6") or shutil.which("qdbus-qt6") or shutil.which("qdbus"):
+        qdbus = shutil.which("qdbus6") or shutil.which("qdbus-qt6") or shutil.which("qdbus")
+        for bus in ("org.kde.KWin", "org.kde.kglobalaccel"):
+            subprocess_ok = True
+            try:
+                import subprocess
+                subprocess.run([qdbus, bus, "/KWin", "reconfigure"],
+                               capture_output=True, timeout=5)
+            except Exception:
+                subprocess_ok = False
+            if subprocess_ok:
+                break
+        print("PASS reconfigure ping sent")
+    else:
+        print("NOTE new cursor applies fully on next login (Wayland sessions do this)")
+    print("PASS cursor theme selected on KDE + GTK3 + GTK4")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

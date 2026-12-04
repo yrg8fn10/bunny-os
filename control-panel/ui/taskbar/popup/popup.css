@@ -1,0 +1,76 @@
+/* Bun Bun's popup: her body under the dock, a round speech bubble, and a
+   soft halo ring. Cute, all-ages, no web page anywhere. */
+* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+html, body { width: 100%; height: 100%; overflow: hidden; }
+body {
+  font-family: "Nunito", "Comic Sans MS", "Segoe UI", sans-serif;
+  background: linear-gradient(180deg, #fff4f8 0%, #ffe3ee 100%);
+  color: #4a2338;
+}
+.buddy {
+  position: relative; height: 100%;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 14px 14px 12px;
+}
+.halo {
+  position: absolute; bottom: 54px; left: 50%;
+  width: 250px; height: 250px; transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 62%, rgba(255,169,203,.38) 0%, rgba(255,169,203,0) 68%);
+  border: 3px dashed rgba(255,154,191,.55);
+  animation: halo-spin 26s linear infinite;
+  pointer-events: none;
+}
+@keyframes halo-spin { to { transform: translateX(-50%) rotate(360deg); } }
+.bubble {
+  position: relative; z-index: 2;
+  max-width: 300px; min-height: 64px;
+  background: #fff; border: 3px solid #ffb3d1;
+  border-radius: 26px; border-bottom-left-radius: 8px;
+  padding: 12px 16px; margin-top: 6px;
+  box-shadow: 0 6px 18px rgba(255,138,183,.28);
+  font-size: 15px; line-height: 1.35; text-align: center;
+  word-wrap: break-word;
+}
+.bubble::after {
+  content: ""; position: absolute; left: 26px; bottom: -12px;
+  width: 16px; height: 16px; background: #fff;
+  border-left: 3px solid #ffb3d1; border-bottom: 3px solid #ffb3d1;
+  transform: rotate(-45deg) skewX(-12deg);
+}
+.dots { display: inline-flex; gap: 5px; padding: 4px 2px; }
+.dots i {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: #ff9abf; opacity: .45;
+  animation: bounce 1s infinite ease-in-out;
+}
+.dots i:nth-child(2) { animation-delay: .15s; }
+.dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes bounce { 0%,100% { transform: translateY(0); opacity: .45; } 50% { transform: translateY(-5px); opacity: 1; } }
+.sprite {
+  position: relative; z-index: 1;
+  margin-top: auto; border: none; background: none; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.sprite img { width: 200px; height: 200px; object-fit: contain; display: block; filter: drop-shadow(0 8px 14px rgba(255,138,183,.35)); transition: transform .18s cubic-bezier(.34,1.6,.64,1); }
+.sprite:active img { transform: scale(.92) translateY(3px); }
+.sprite.pop img { animation: pop-in .4s cubic-bezier(.34,1.6,.64,1); }
+@keyframes pop-in { from { transform: scale(.4) translateY(30px); opacity: 0; } to { transform: scale(1) translateY(0); opacity: 1; } }
+.ask {
+  position: relative; z-index: 2;
+  display: flex; gap: 6px; width: 100%; margin-top: 8px;
+}
+.ask input {
+  flex: 1; min-width: 0; height: 38px;
+  border: 2.5px solid #ffc3da; border-radius: 999px;
+  padding: 0 14px; font: inherit; font-size: 14px;
+  background: #fff; color: #4a2338; outline: none;
+}
+.ask input:focus { border-color: #ff9abf; box-shadow: 0 0 0 4px rgba(255,154,191,.18); }
+.ask button {
+  width: 38px; height: 38px; flex: none;
+  border: none; border-radius: 50%;
+  background: #ff9abf; color: #fff; font-size: 15px; cursor: pointer;
+  box-shadow: 0 3px 8px rgba(255,138,183,.4);
+}
+.ask button:active { transform: scale(.92); }

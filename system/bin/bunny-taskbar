@@ -6,12 +6,18 @@ edge of the screen by KWin window rules, serving the dock UI from
 ``/taskbar`` inside the Control Panel's own UI directory. It is a normal
 compositor client, not a Steam replacement, and never touches Game Mode.
 
+Bun Bun lives IN the dock (never a separate app, never the web homepage):
+tapping her icon summons her BODY - a little popup anchored directly under
+her icon (KWin rule), with a speech bubble and her Serena voice, talking
+to the local MAM brain on 127.0.0.1. Tapping her icon again puts her away.
+
 Security posture mirrors bunny-panel-bridge:
   * binds 127.0.0.1 only,
   * runs as the desktop user, never as root,
   * re-checks the Host header so a website cannot DNS-rebind to it,
   * serves a fixed whitelist of taskbar paths (no traversal),
-  * launches a fixed whitelist of apps (no arbitrary commands).
+  * launches a fixed whitelist of apps (no arbitrary commands),
+  * proxies chat only to the loopback brain, JSON only, size-capped.
 """
 from __future__ import annotations
 
@@ -25,11 +31,26 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LOG = logging.getLogger("bunny-taskbar")
 MAX_BODY = 4 * 1024
+BRAIN_PORT = int(os.environ.get("BUNBUN_PORT") or 8422)
+POPUP_W, POPUP_H = 340, 470
+POPUP_DESCRIPTION = "Bunny popup"
+
+# Cute openers for the first summon of a session. All-ages, warm.
+GREETINGS = (
+    "Hi hi! I'm right here. What are we getting into?",
+    "You called! I popped right up. Hehe.",
+    "Hiii! I've been waiting right here in the bar.",
+    "Hi! Tap me any time, I'll come say hi back.",
+)
+
+
 def _resolve_ui_dir(sub):
     # The UI can live under /opt/bunbun (updater layout) or /opt/bunny (ISO
     # layout); an explicit BUNNY_PANEL_UI always wins. Without a match the
@@ -51,8 +72,9 @@ DEFAULT_PORT = 8433
 RULE_DESCRIPTION = "Bunny taskbar dock"
 
 # The dock's launchers. A fixed whitelist: the web UI cannot name anything.
+# Bun Bun is NOT here on purpose: she is summoned by the popup toggle, and
+# the old bunny-panel web homepage is retired (Ava, Dec 3 2026).
 APPS = {
-    "bunny":    {"name": "Bun Bun",  "candidates": ("bunny-panel",), "args": ("--view=bunbun",)},
     "steam":    {"name": "Steam",    "candidates": ("steam",)},
     "files":    {"name": "Files",    "candidates": ("dolphin", "nautilus", "pcmanfm")},
     "browser":  {"name": "Browser",  "candidates": ("firefox", "chromium", "google-chrome-stable")},
@@ -65,7 +87,7 @@ PROC_HINTS = {
     "browser": ("firefox", "chrome"),
     "terminal": ("konsole", "gnome-terminal", "xterm"),
     "settings": ("systemsettings", "gnome-control-center"),
-    "bunny": ("bunny-panel",),
+    "bunny": ("bunny-popup",),
 }
 
 STATIC = {
@@ -73,6 +95,13 @@ STATIC = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/css/taskbar.css": ("css/taskbar.css", "text/css; charset=utf-8"),
     "/js/taskbar.js": ("js/taskbar.js", "application/javascript; charset=utf-8"),
+    # Bun Bun's popup (her body, speech bubble, local chat).
+    "/popup": ("popup/index.html", "text/html; charset=utf-8"),
+    "/popup/": ("popup/index.html", "text/html; charset=utf-8"),
+    "/popup/index.html": ("popup/index.html", "text/html; charset=utf-8"),
+    "/popup/popup.css": ("popup/popup.css", "text/css; charset=utf-8"),
+    "/popup/popup.js": ("popup/popup.js", "application/javascript; charset=utf-8"),
+    "/img/bunbun-avatar.png": ("img/bunbun-avatar.png", "image/png"),
 }
 
 
@@ -109,7 +138,59 @@ def launch(app_id: str) -> bool:
     return False
 
 
-def make_handler(ui: Path):
+# --- the local MAM brain -----------------------------------------------------
+def brain_request(method: str, route: str, payload: dict | None = None,
+                  timeout: float = 30.0) -> tuple[int, dict]:
+    """Call the local bunbun brain (loopback only). Returns (status, body)."""
+    url = f"http://127.0.0.1:{BRAIN_PORT}{route}"
+    data = None
+    headers = {}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(65536)
+        return resp.status, (json.loads(raw.decode("utf-8")) if raw else {})
+    except urllib.error.HTTPError as err:
+        try:
+            return err.code, json.loads(err.read(4096).decode("utf-8") or "{}")
+        except (ValueError, OSError):
+            return err.code, {}
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 0, {}
+
+
+def brain_reply_from_outcomes(outcomes: list) -> str | None:
+    """Pull the line she says out of MAM outcome dicts (speak kind wins)."""
+    best_speak = None
+    best_any = None
+    for out in outcomes or []:
+        if not isinstance(out, dict):
+            continue
+        text = str(out.get("text") or out.get("spoken") or out.get("line") or "").strip()
+        if not text:
+            continue
+        kind = str(out.get("kind") or "").lower()
+        if ("speak" in kind or "say" in kind) and best_speak is None:
+            best_speak = text
+        if best_any is None:
+            best_any = text
+    return best_speak or best_any
+
+
+def brain_wake() -> None:
+    """Best effort: bring the brain service up if it is not answering."""
+    try:
+        subprocess.run(["systemctl", "--user", "start", "bunny-bunbun.service"],
+                       capture_output=True, timeout=8)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    time.sleep(2.0)
+
+
+def make_handler(ui: Path, state: dict):
     class Handler(BaseHTTPRequestHandler):
         server_version = "bunny-taskbar"
 
@@ -117,9 +198,38 @@ def make_handler(ui: Path):
             host = self.headers.get("Host", "").split(":", 1)[0]
             return host not in ("127.0.0.1", "localhost")
 
+        def _read_body(self) -> bytes | None:
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                return None
+            if length <= 0 or length > MAX_BODY:
+                self.send_error(413)
+                return None
+            return self.rfile.read(length)
+
+        def _json(self, code: int, payload: dict) -> None:
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self) -> None:  # noqa: N802 (http.server API)
             if self._blocked():
                 self.send_error(403)
+                return
+            if self.path == "/api/state":
+                apps = [{"id": key, "running": val}
+                        for key, val in running_ids().items()]
+                self._json(200, {"apps": apps})
+                return
+            if self.path == "/api/bunny-state":
+                status, body = brain_request("GET", "/health", timeout=2.0)
+                self._json(200, {"alive": status == 200,
+                                 "brain": body if status == 200 else {}})
                 return
             entry = STATIC.get(self.path)
             if entry is None:
@@ -146,27 +256,86 @@ def make_handler(ui: Path):
             if self._blocked():
                 self.send_error(403)
                 return
-            if self.path != "/api/launch":
-                self.send_error(404)
+            raw = self._read_body()
+            if raw is None:
                 return
-            length = int(self.headers.get("Content-Length", "0") or 0)
-            if length > MAX_BODY:
-                self.send_error(413)
+            if self.path == "/api/launch":
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                    ok = isinstance(payload, dict) and launch(str(payload.get("id", "")))
+                except (ValueError, OSError):
+                    ok = False
+                self._json(200 if ok else 409, {"launched": ok})
                 return
-            raw = self.rfile.read(length)
-            ok = False
-            try:
-                payload = json.loads(raw.decode("utf-8"))
-                if isinstance(payload, dict):
-                    ok = launch(str(payload.get("id", "")))
-            except (ValueError, OSError):
-                ok = False
-            body = b'{"launched": ' + ("true" if ok else "false").encode() + b"}"
-            self.send_response(200 if ok else 409)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            if self.path == "/api/popup":
+                result = toggle_popup()
+                greet = None
+                if result.get("open"):
+                    greet = GREETINGS[int(time.time()) % len(GREETINGS)]
+                    if not state.get("greeted"):
+                        state["greeted"] = True
+                    # Her voice greets out loud through the brain's own
+                    # pipeline; best effort and never blocking the popup.
+                    threading.Thread(
+                        target=lambda: (brain_wake(),
+                                        brain_request("POST", "/v1/say",
+                                                      {"text": greet}, 15.0)),
+                        daemon=True,
+                    ).start()
+                result["greet"] = greet
+                self._json(200, result)
+                return
+            if self.path == "/api/greet":
+                greet = None if state.get("greeted") else \
+                    GREETINGS[int(time.time()) % len(GREETINGS)]
+                if greet and not state.get("greeted"):
+                    state["greeted"] = True
+                    threading.Thread(
+                        target=lambda: (brain_wake(),
+                                        brain_request("POST", "/v1/say",
+                                                      {"text": greet}, 15.0)),
+                        daemon=True,
+                    ).start()
+                status, body = brain_request("GET", "/health", timeout=2.0)
+                self._json(200, {"greet": greet, "alive": status == 200})
+                return
+            if self.path == "/api/chat":
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                    text = str((payload or {}).get("text", "")).strip()
+                except (ValueError, OSError):
+                    text = ""
+                if not text:
+                    self._json(400, {"error": "text is required"})
+                    return
+                status, body = brain_request("POST", "/v1/command",
+                                             {"text": text}, 45.0)
+                if status == 0:
+                    # The brain is asleep: wake her once, then try again.
+                    brain_wake()
+                    status, body = brain_request("POST", "/v1/command",
+                                                 {"text": text}, 45.0)
+                reply = brain_reply_from_outcomes(body.get("outcomes")) \
+                    if isinstance(body, dict) else None
+                self._json(200 if status == 200 else 502, {
+                    "reply": reply,
+                    "alive": status == 200,
+                })
+                return
+            if self.path == "/api/say":
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                    text = str((payload or {}).get("text", "")).strip()
+                except (ValueError, OSError):
+                    text = ""
+                if not text:
+                    self._json(400, {"error": "text is required"})
+                    return
+                status, body = brain_request("POST", "/v1/say", {"text": text}, 20.0)
+                self._json(200 if status == 200 else 502,
+                           {"spoken": status == 200})
+                return
+            self.send_error(404)
 
         def log_message(self, fmt: str, *args) -> None:  # silence the console
             LOG.debug(fmt, *args)
@@ -174,63 +343,78 @@ def make_handler(ui: Path):
     return Handler
 
 
-def serve_forever(ui: Path, port: int) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ui))
+def serve_forever(ui: Path, port: int, state: dict) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ui, state))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server
 
 
-# --- KWin window rules: pin the dock bottom-centre, borderless, above -------
-def screen_size() -> tuple[int, int]:
-    try:
-        out = subprocess.run(
-            ["kscreen-doctor", "-o"], capture_output=True, text=True, timeout=5
-        ).stdout
-        for token in out.split():
-            if "x" in token and token.replace("x", "").isdigit() and "," not in token:
-                width, _, height = token.partition("x")
-                return int(width), int(height)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-    return 1280, 800  # the Deck's own resolution
+# --- Bun Bun's popup window --------------------------------------------------
+def popup_running() -> bool:
+    probe = subprocess.run(["pgrep", "-f", "bunny-popup-profile"],
+                           capture_output=True, text=True)
+    return probe.returncode == 0 and probe.stdout.strip() != ""
 
 
-def pin_kwin_rule(width: int, height: int) -> bool:
-    """Force the dock window to the bottom-centre with KWin window rules."""
+def popup_anchor(width: int, height: int) -> tuple[int, int]:
+    """Where she pops up: directly under her dock icon, above the bar."""
     sw, sh = screen_size()
     bar_w = min(sw - 60, 980)
-    bar_h = 92
-    x = max(0, (sw - bar_w) // 2)
-    y = max(0, sh - bar_h - 8)
+    x0 = max(0, (sw - bar_w) // 2)
+    icon_cx = x0 + 46          # the bunbun icon is the first item in the dock
+    x = min(max(8, icon_cx - width // 2), max(8, sw - width - 8))
+    y = max(8, sh - height - 108)   # 92px bar + 8px gap + a little air
+    return x, y
 
+
+def _write_kwin_rule(description: str, wmclass: str, width: int, height: int,
+                     x: int, y: int) -> bool:
+    """Write/refresh one KWin window rule, reusing its group when present."""
     helper = shutil.which("kwriteconfig6") or shutil.which("kwriteconfig5")
     if not helper:
-        LOG.warning("no kwriteconfig; the dock will open unpinned")
+        LOG.warning("no kwriteconfig; %s will open unpinned", description)
         return False
 
     rules_file = Path(os.environ.get("HOME", "/tmp")) / ".config" / "kwinrulesrc"
     group = "1"
     if rules_file.exists():
-        existing = set()
-        for line in rules_file.read_text(errors="replace").splitlines():
-            line = line.strip()
-            if line.startswith("[") and line.endswith("]"):
-                existing.add(line[1:-1])
-        n = 1
-        while str(n) in existing:
-            n += 1
-        group = str(n)
+        existing = [line.strip()[1:-1] for line in
+                    rules_file.read_text(errors="replace").splitlines()
+                    if line.strip().startswith("[") and line.strip().endswith("]")]
+        reader = shutil.which("kreadconfig6") or shutil.which("kreadconfig5")
+        # Reuse the group that already carries this description (a re-toggle
+        # must refresh its rule, never stack a second one).
+        if reader:
+            for name in existing:
+                if not name.isdigit():
+                    continue
+                try:
+                    probe = subprocess.run(
+                        [reader, "--file", str(rules_file), "--group", name,
+                         "--key", "Description"], capture_output=True, text=True,
+                        timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                if probe.stdout.strip() == description:
+                    group = name
+                    break
+        if not group or (group not in existing and group != "1"):
+            free = 1
+            taken = {name for name in existing if name.isdigit()}
+            while str(free) in taken:
+                free += 1
+            group = str(free)
 
     values = {
-        "Description": RULE_DESCRIPTION,
+        "Description": description,
         "enabled": "true",
         "types": "1",
-        "wmclass": "bunny-taskbar",
+        "wmclass": wmclass,
         "wmclassmatch": "1",
         "wmclasscomplete": "1",
         "sizerule": "3",
-        "size": f"({bar_w},{bar_h})",
+        "size": f"({width},{height})",
         "positionrule": "3",
         "position": f"({x},{y})",
         "noborder": "true",
@@ -245,13 +429,12 @@ def pin_kwin_rule(width: int, height: int) -> bool:
     try:
         for key, value in values.items():
             subprocess.run(
-                [helper, "--file", str(rules_file), "--group", group, "--key", key, value],
-                check=True,
-                capture_output=True,
-                timeout=5,
+                [helper, "--file", str(rules_file), "--group", group,
+                 "--key", key, value],
+                check=True, capture_output=True, timeout=5,
             )
     except (OSError, subprocess.SubprocessError) as err:
-        LOG.warning("writing the dock window rule failed: %s", err)
+        LOG.warning("writing the %s window rule failed: %s", description, err)
         return False
 
     for qdbus in ("qdbus6", "qdbus-qt6", "qdbus", "dbus-send"):
@@ -259,14 +442,78 @@ def pin_kwin_rule(width: int, height: int) -> bool:
             cmd = [qdbus, "org.kde.KWin", "/KWin", "reconfigure"]
             if qdbus == "dbus-send":
                 cmd = ["dbus-send", "--type=method_call", "--print-reply",
-                       "--dest=org.kde.KWin", "/KWin", "org.freedesktop.DBus.Peer.Ping"]
+                       "--dest=org.kde.KWin", "/KWin",
+                       "org.freedesktop.DBus.Peer.Ping"]
             try:
                 subprocess.run(cmd, capture_output=True, timeout=5)
                 break
             except OSError:
                 continue
-    LOG.info("dock rule pinned: %dx%d at (%d,%d) in kwinrulesrc group %s", bar_w, bar_h, x, y, group)
+    LOG.info("%s rule pinned: %dx%d at (%d,%d) in kwinrulesrc group %s",
+             description, width, height, x, y, group)
     return True
+
+
+def pin_kwin_rule(width: int, height: int) -> bool:
+    """Force the dock window to the bottom-centre with KWin window rules."""
+    sw, sh = screen_size()
+    bar_w = min(sw - 60, 980)
+    bar_h = 92
+    x = max(0, (sw - bar_w) // 2)
+    y = max(0, sh - bar_h - 8)
+    return _write_kwin_rule(RULE_DESCRIPTION, "bunny-taskbar", bar_w, bar_h, x, y)
+
+
+def pin_popup_rule() -> bool:
+    """Anchor Bun Bun's popup right under her dock icon."""
+    x, y = popup_anchor(POPUP_W, POPUP_H)
+    return _write_kwin_rule(POPUP_DESCRIPTION, "bunny-popup",
+                            POPUP_W, POPUP_H, x, y)
+
+
+def toggle_popup() -> dict:
+    """Summon or dismiss Bun Bun's popup (her body, one tap each way)."""
+    if popup_running():
+        subprocess.run(["pkill", "-f", "bunny-popup-profile"], capture_output=True)
+        LOG.info("popup dismissed")
+        return {"open": False}
+    pin_popup_rule()
+    browser = find_browser()
+    if not browser:
+        LOG.error("no Chromium-family browser found; cannot open the popup")
+        return {"open": False, "error": "no browser"}
+    profile = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) \
+        / "bunny" / "popup-profile"
+    subprocess.Popen(
+        [
+            *browser,
+            "--app=http://127.0.0.1:%d/popup" % _PORT[0],
+            "--window-size=%d,%d" % (POPUP_W, POPUP_H),
+            "--class=bunny-popup",
+            "--user-data-dir=" + str(profile),
+            "--no-first-run",
+            "--disable-features=Translate",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    LOG.info("popup summoned")
+    return {"open": True}
+
+
+def screen_size() -> tuple[int, int]:
+    try:
+        out = subprocess.run(
+            ["kscreen-doctor", "-o"], capture_output=True, text=True, timeout=5
+        ).stdout
+        for token in out.split():
+            if "x" in token and token.replace("x", "").isdigit() and "," not in token:
+                width, _, height = token.partition("x")
+                return int(width), int(height)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return 1280, 800  # the Deck's own resolution
 
 
 def find_browser() -> list[str] | None:
@@ -292,6 +539,10 @@ def find_browser() -> list[str] | None:
     return None
 
 
+# The bound port, shared with the popup launcher (set once serve_forever runs).
+_PORT = [DEFAULT_PORT]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bun Bun desktop taskbar")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -308,6 +559,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="bunny-taskbar: %(message)s")
 
     if args.quit:
+        subprocess.run(["pkill", "-f", "bunny-popup-profile"], capture_output=True)
         subprocess.run(["pkill", "-f", "bunny-taskbar-profile"], capture_output=True)
         subprocess.run(["pkill", "-f", "system/bin/bunny-taskbar"], capture_output=True)
         print("bunny-taskbar: stopped")
@@ -334,8 +586,13 @@ def main() -> int:
         else:
             LOG.error("taskbar UI not found at %s", ui)
             return 1
+    for needed in ("popup/index.html", "img/bunbun-avatar.png"):
+        if not (ui / needed).exists():
+            LOG.warning("popup asset missing: %s (the popup will be bare)", needed)
 
-    serve_forever(ui, args.port)
+    _PORT[0] = args.port
+    state = {"greeted": False}
+    serve_forever(ui, args.port, state)
     LOG.info("dock API on http://127.0.0.1:%d (ui: %s)", args.port, ui)
 
     if args.serve_only:

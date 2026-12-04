@@ -184,6 +184,55 @@ else
   row wallpaper_live WARN "no live desktop session visible; wallpaper check skipped"
 fi
 
+# --- her cursor, her popup, the panel swap, and CSS Loader health -----------
+popup_html=""
+for cand in "$OPT/panel/ui/taskbar/popup/index.html" "/opt/bunny/panel/ui/taskbar/popup/index.html"; do
+  [[ -f "$cand" ]] && { popup_html="$cand"; break; }
+done
+popup_img=""
+for cand in "$OPT/panel/ui/taskbar/img/bunbun-avatar.png" "/opt/bunny/panel/ui/taskbar/img/bunbun-avatar.png"; do
+  [[ -f "$cand" ]] && { popup_img="$cand"; break; }
+done
+if [[ -n "$popup_html" && -n "$popup_img" ]]; then
+  row popup PASS "popup UI and Bun Bun's body asset present"
+else
+  row popup FAIL "popup html: ${popup_html:-none}, avatar: ${popup_img:-none}"
+fi
+
+cursor_theme=""
+for cand in "$OPT/share/cursors/BunnyCursor/index.theme" "/opt/bunny/share/cursors/BunnyCursor/index.theme"; do
+  [[ -f "$cand" ]] && { cursor_theme="$cand"; break; }
+done
+kcminputrc="${DECK_HOME:-/var/home/user}/.config/kcminputrc"
+cursor_sel=""
+grep -q "cursorTheme=BunnyCursor" "$kcminputrc" 2>/dev/null && cursor_sel=1
+if [[ -n "$cursor_theme" && -n "$cursor_sel" ]]; then
+  row cursor PASS "the pink paw cursor is installed and selected"
+elif [[ -n "$cursor_theme" ]]; then
+  row cursor WARN "cursor theme on disk but not selected yet (the per-user install applies it)"
+else
+  row cursor FAIL "the BunnyCursor theme files are missing under $OPT/share/cursors"
+fi
+
+panel_marker="${DECK_HOME:-/var/home/user}/.local/state/bunny/panel-swap.done"
+if [[ -f "$panel_marker" ]]; then
+  row panels PASS "the stock Plasma panel is hidden under the dock (backup kept)"
+else
+  row panels WARN "no panel-swap marker yet; the swap runs with the update's per-user apply"
+fi
+
+if [[ -x /usr/local/bin/bunny-css-doctor ]]; then
+  doctor_out="$(/usr/local/bin/bunny-css-doctor 2>/dev/null | tail -n 1)"
+  doctor_rc=$?
+  case $doctor_rc in
+    0) row cssloader PASS "${doctor_out:-injection healthy}";;
+    1) row cssloader FAIL "${doctor_out:-injection stuck in a timeout loop}";;
+    *) row cssloader WARN "${doctor_out:-cannot tell right now (no recent journal)}";;
+  esac
+else
+  row cssloader WARN "bunny-css-doctor not installed yet"
+fi
+
 if ! ( : > "$OUT" ) 2>/dev/null; then
   mkdir -p "$HOME/.cache" 2>/dev/null
   OUT="$HOME/.cache/bunny-selftest.json"

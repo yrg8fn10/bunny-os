@@ -42,6 +42,13 @@ buttons.forEach((b) => {
       [{ transform: "translateY(0)" }, { transform: "translateY(-7px)" }, { transform: "translateY(0)" }],
       { duration: 260, easing: "cubic-bezier(0.34,1.6,0.64,1)" }
     );
+    if (b.dataset.app === "bunny") {
+      // Bun Bun lives in the dock: her icon summons (or dismisses) her
+      // popup - her body, a speech bubble, her local brain. No web app.
+      try { await fetch("/api/popup", { method: "POST", body: "{}" }); }
+      catch (e) { /* the server went away; the dock stays up */ }
+      return;
+    }
     try { await fetch("/api/launch", { method: "POST", body: JSON.stringify({ id: b.dataset.app }) }); }
     catch (e) { /* the server went away; the dock stays up and retries on the next state poll */ }
   });

@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""bunny-panel-swap - hide the stock Plasma panel where the bunny dock lives.
+
+Bunny OS ships its own Mac-like dock (bunny-taskbar). The stock Plasma
+bottom panel would sit behind/next to it, so this script hides the stock
+panel for the detected desktop user only, keeps a reversible backup, and
+restarts plasmashell so the change is on screen immediately.
+
+Safe by construction:
+  * idempotent (a marker file says whether we already swapped),
+  * reversible (--restore puts the original file back),
+  * per-user: only the real desktop user's config is touched,
+  * never touches wallpaper or widget data, only panel containments.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+APPLETSRC = "plasma-org.kde.plasma.desktop-appletsrc"
+MARKER_DIR = ".local/state/bunny"
+
+
+def desktop_users() -> list[pwd.struct_passwd]:
+    """Human accounts (uid >= 1000) with a real home directory."""
+    out = []
+    for pw in pwd.getpwall():
+        if pw.pw_uid < 1000:
+            continue
+        home = pw.pw_dir or ""
+        if not (home.startswith("/home/") or home.startswith("/var/home/")):
+            continue
+        if not os.path.isdir(home):
+            continue
+        out.append(pw)
+    return out
+
+
+def strip_panels(text: str) -> tuple[str, int]:
+    """Drop every [Containments][N] group whose plugin is a plasma panel.
+
+    Line-state machine over Plasma's nested INI syntax; configparser cannot
+    parse these files (repeated group names), so we walk lines and skip the
+    body of any [Containments][N] whose plugin=org.kde.panel line we saw.
+    """
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    skipping = False
+    removed = 0
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            skipping = False  # a new group starts: keep it until proven a panel
+        if not skipping and stripped == "[Containments]":
+            out.append(line)
+            continue
+        if not skipping and stripped.startswith("[Containments][") and stripped.endswith("]"):
+            out.append(line)
+            continue
+        if not skipping and stripped.startswith("plugin=") and "org.kde.panel" in stripped:
+            # this containment is a panel: drop its header too
+            if out and out[-1].strip().startswith("[Containments]["):
+                out.pop()
+            skipping = True
+            removed += 1
+            continue
+        if not skipping:
+            out.append(line)
+    return "".join(out), removed
+
+
+def swap_user(pw: pwd.struct_passwd, restore: bool) -> str:
+    cfg = Path(pw.pw_dir) / ".config" / APPLETSRC
+    marker = Path(pw.pw_dir) / MARKER_DIR / "panel-swap.done"
+    if not cfg.is_file():
+        return "no appletsrc for %s; skipped" % pw.pw_name
+    if restore:
+        backups = sorted(Path(pw.pw_dir, ".config").glob(APPLETSRC + ".bunny-backup-*"))
+        if not backups:
+            return "no backup for %s; nothing to restore" % pw.pw_name
+        shutil.copy2(backups[-1], cfg)
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+        os.chown(cfg, pw.pw_uid, pw.pw_gid)
+        return "panel restored for %s from %s" % (pw.pw_name, backups[-1].name)
+    if marker.is_file():
+        return "already swapped for %s; nothing to do" % pw.pw_name
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    backup = cfg.with_name(APPLETSRC + ".bunny-backup-" + stamp)
+    shutil.copy2(cfg, backup)
+    os.chown(backup, pw.pw_uid, pw.pw_gid)
+    new_text, removed = strip_panels(cfg.read_text("utf-8", errors="replace"))
+    if not removed:
+        return "no stock panel found for %s; original kept" % pw.pw_name
+    cfg.write_text(new_text, "utf-8")
+    os.chown(cfg, pw.pw_uid, pw.pw_gid)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("swapped %s; backup %s\n" % (stamp, backup.name))
+    os.chown(marker.parent, pw.pw_uid, pw.pw_gid)
+    os.chown(marker, pw.pw_uid, pw.pw_gid)
+    return "hid %d stock panel(s) for %s (backup %s)" % (removed, pw.pw_name, backup.name)
+
+
+def restart_plasmashell(pw: pwd.struct_passwd) -> None:
+    rtd = "/run/user/%d" % pw.pw_uid
+    if not os.path.isdir(rtd):
+        return
+    env = dict(os.environ, XDG_RUNTIME_DIR=rtd)
+    try:
+        subprocess.run(["runuser", "-u", pw.pw_name, "--", "env",
+                        "XDG_RUNTIME_DIR=" + rtd,
+                        "systemctl", "--user", "restart", "plasma-plasmashell.service"],
+                       env=env, capture_output=True, timeout=60)
+    except Exception:
+        pass
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="hide/restore the stock Plasma panel")
+    ap.add_argument("--restore", action="store_true",
+                    help="put the backed-up panel layout back")
+    ap.add_argument("--user", help="only this account (default: every desktop user)")
+    args = ap.parse_args()
+    for pw in desktop_users():
+        if args.user and pw.pw_name != args.user:
+            continue
+        print("bunny-panel-swap:", swap_user(pw, args.restore))
+        if not args.restore:
+            restart_plasmashell(pw)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

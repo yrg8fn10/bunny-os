@@ -366,6 +366,34 @@ def verify_deliverables(args):
                    kidmode or "bridge missing",
                    "ok" if os.path.isfile(kid_ui) else "missing")) and ok
 
+    # Bun Bun's popup: her body lives inside the dock UI, not a separate app.
+    popup = os.path.join(args.opt_dir, "panel", "ui", "taskbar", "popup", "index.html")
+    popup_css = os.path.join(args.opt_dir, "panel", "ui", "taskbar", "popup", "popup.css")
+    popup_js = os.path.join(args.opt_dir, "panel", "ui", "taskbar", "popup", "popup.js")
+    ok = check("popup", os.path.isfile(popup) and os.path.isfile(popup_css)
+               and os.path.isfile(popup_js),
+               "popup %s" % ("ok" if os.path.isfile(popup) else "missing")) and ok
+
+    avatar = os.path.join(args.opt_dir, "panel", "ui", "taskbar", "img",
+                          "bunbun-avatar.png")
+    ok = check("avatar", os.path.isfile(avatar) and os.path.getsize(avatar) > 10000,
+               avatar if os.path.isfile(avatar) else "bunbun-avatar.png missing") and ok
+
+    cursor_theme = os.path.join(args.opt_dir, "share", "cursors", "BunnyCursor",
+                                "index.theme")
+    cursor_ptr = os.path.join(args.opt_dir, "share", "cursors", "BunnyCursor",
+                              "cursors", "left_ptr")
+    ok = check("cursor", os.path.isfile(cursor_theme) and os.path.isfile(cursor_ptr),
+               "theme %s, left_ptr %s" % (
+                   "ok" if os.path.isfile(cursor_theme) else "missing",
+                   "ok" if os.path.isfile(cursor_ptr) else "missing")) and ok
+
+    for helper in ("bunny-panel-swap", "bunny-cursor-install", "bunny-css-doctor"):
+        helper_path = os.path.join(args.bin_dir, helper)
+        ok = check(helper.replace("bunny-", ""), os.path.isfile(helper_path)
+                   and os.access(helper_path, os.X_OK),
+                   helper_path if os.path.isfile(helper_path) else "missing") and ok
+
     verdict = {"checked_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "version": installed_version(opt, args.etc_dir),
                "ok_all": bool(ok), "items": items}
@@ -1077,7 +1105,8 @@ def main():
              ("mam", os.path.join(args.lib_dir, "mam")),
              ("stt", os.path.join(args.lib_dir, "stt")),
              ("qwentts", os.path.join(args.lib_dir, "qwentts")),
-             ("ui", os.path.join(args.opt_dir, "panel", "ui"))]
+             ("ui", os.path.join(args.opt_dir, "panel", "ui")),
+             ("cursors", os.path.join(args.opt_dir, "share", "cursors"))]
     old_running = False
     progress_path = os.path.join(args.state_dir, "apply-progress.json")
     progress = read_json(progress_path, {}) or {}
@@ -1291,6 +1320,47 @@ def main():
                         log("desktop look attempted for %s; wallpaper verdict unconfirmed" % deck.pw_name)
                 except Exception as e:
                     log("desktop look live-apply skipped: %r" % e)
+
+    # Per-user desktop apply, only when a live session exists: install the
+    # BunnyCursor paw theme for the desktop user, hide the stock Plasma
+    # panel under the dock, and bounce the taskbar so the new dock code and
+    # Bun Bun's popup are live without a reboot.
+    deck = _find_desktop_user()
+    if deck is None:
+        log("per-user apply: no desktop user account found; skipped")
+    elif not os.path.isdir("/run/user/%d" % deck.pw_uid):
+        log("per-user apply waits for the next login (wired for autostart)")
+    else:
+        cursor_bin = os.path.join(args.bin_dir, "bunny-cursor-install")
+        swap_bin = os.path.join(args.bin_dir, "bunny-panel-swap")
+        rtd = "/run/user/%d" % deck.pw_uid
+        if os.path.isfile(cursor_bin):
+            try:
+                proc = subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                                       "XDG_RUNTIME_DIR=" + rtd, cursor_bin],
+                                      capture_output=True, text=True, timeout=120)
+                for line in (proc.stdout or "").splitlines():
+                    if line.strip():
+                        log(line.strip())
+            except Exception as e:
+                log("cursor install skipped: %r" % e)
+        if os.path.isfile(swap_bin):
+            try:
+                proc = subprocess.run([swap_bin], capture_output=True, text=True,
+                                      timeout=180)
+                for line in (proc.stdout or "").splitlines():
+                    if line.strip():
+                        log(line.strip())
+            except Exception as e:
+                log("panel swap skipped: %r" % e)
+        try:
+            subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                            "XDG_RUNTIME_DIR=" + rtd, "systemctl", "--user",
+                            "restart", "bunny-taskbar.service"],
+                           capture_output=True, timeout=60)
+            log("taskbar restarted for %s (popup live)" % deck.pw_name)
+        except Exception as e:
+            log("taskbar restart skipped: %r" % e)
 
     # Boot self-test: ships in the payload, lands next to the other helpers,
     # and runs once at every boot so a missing theme or overlay is caught.

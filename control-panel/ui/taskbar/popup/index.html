@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bun Bun</title>
+<link rel="stylesheet" href="/popup/popup.css">
+</head>
+<body>
+  <main class="buddy" id="buddy">
+    <div class="halo" aria-hidden="true"></div>
+    <div class="bubble" id="bubble" role="status" aria-live="polite">
+      <span class="bubble-text" id="bubble-text">Hi hi!</span>
+      <span class="dots" id="dots" hidden><i></i><i></i><i></i></span>
+    </div>
+    <button class="sprite" id="sprite" aria-label="Tap Bun Bun to hear her again">
+      <img src="/img/bunbun-avatar.png" alt="Bun Bun, a cute bunny-girl in a pink hoodie, waving" draggable="false">
+    </button>
+    <form class="ask" id="ask">
+      <input type="text" id="ask-text" placeholder="say hi to bun bun..." maxlength="500" autocomplete="off" enterkeyhint="send">
+      <button type="submit" aria-label="Send">➤</button>
+    </form>
+  </main>
+  <script src="/popup/popup.js"></script>
+</body>
+</html>
