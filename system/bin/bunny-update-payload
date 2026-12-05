@@ -1322,9 +1322,11 @@ def main():
                     log("desktop look live-apply skipped: %r" % e)
 
     # Per-user desktop apply, only when a live session exists: install the
-    # BunnyCursor paw theme for the desktop user, hide the stock Plasma
-    # panel under the dock, and bounce the taskbar so the new dock code and
-    # Bun Bun's popup are live without a reboot.
+    # BunnyCursor paw theme for the desktop user and bounce the taskbar so
+    # the new dock code and Bun Bun's popup are live without a reboot.
+    # The stock Plasma panel is NOT hidden any more (Ava's call, Dec 5):
+    # the Bunny taskbar replaces and skins the stock panel, it never hides
+    # it. The old hide is still available by hand with BUNNY_PANEL_SWAP=1.
     deck = _find_desktop_user()
     if deck is None:
         log("per-user apply: no desktop user account found; skipped")
@@ -1344,7 +1346,7 @@ def main():
                         log(line.strip())
             except Exception as e:
                 log("cursor install skipped: %r" % e)
-        if os.path.isfile(swap_bin):
+        if os.path.isfile(swap_bin) and os.environ.get("BUNNY_PANEL_SWAP") == "1":
             try:
                 proc = subprocess.run([swap_bin], capture_output=True, text=True,
                                       timeout=180)

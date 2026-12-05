@@ -214,11 +214,18 @@ else
   row cursor FAIL "the BunnyCursor theme files are missing under $OPT/share/cursors"
 fi
 
+# The stock Plasma panel stays live: the Bunny taskbar replaces and skins
+# it, it never hides it (Ava's call, Dec 5). A leftover swap marker means
+# an older build hid it; the fix is one command.
 panel_marker="${DECK_HOME:-/var/home/user}/.local/state/bunny/panel-swap.done"
-if [[ -f "$panel_marker" ]]; then
-  row panels PASS "the stock Plasma panel is hidden under the dock (backup kept)"
+appletsrc="${DECK_HOME:-/var/home/user}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+if [[ -f "$appletsrc" ]]; then
+  row panels PASS "the stock Plasma panel config is live beside the dock"
 else
-  row panels WARN "no panel-swap marker yet; the swap runs with the update's per-user apply"
+  row panels WARN "no stock panel config found for ${DECK_HOME:-/var/home/user}"
+fi
+if [[ -f "$panel_marker" ]]; then
+  row panels WARN "an older build hid the stock panel; restore it with: sudo /usr/local/bin/bunny-panel-swap --restore"
 fi
 
 if [[ -x /usr/local/bin/bunny-css-doctor ]]; then
