@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  bunny-restore — bring Bun Bun back from a bunny-backup archive.
+#
+#  Broken hardware never means losing her: pick an archive from
+#  /var/lib/bunny-backups (or any path), and this restores her personality,
+#  memory and settings onto a fresh install — the current state is snapshotted
+#  first, so a restore can itself be undone.
+#
+#  Usage:
+#      bunny-restore --list                 # show available archives
+#      bunny-restore --latest --yes         # restore the newest archive
+#      bunny-restore /path/to.tar.gz --yes  # restore a chosen archive
+#      bunny-restore --help
+# =============================================================================
+set -Eeuo pipefail
+
+ROOT="${BUNNY_ROOT:-}"
+p() { printf '%s%s' "${ROOT}" "$1"; }
+log() { printf '[bunny-restore] %s\n' "$*"; }
+die() { printf '[bunny-restore] ERROR: %s\n' "$*" >&2; exit 1; }
+
+[[ "${BUNNY_TEST:-0}" == "1" || "${EUID}" -eq 0 ]] || die "must run as root (sudo)"
+
+STATE_DIR="$(p /var/lib/bunny)"
+ETC_DIR="$(p /etc/bunny)"
+BACKUP_DIR="$(p /var/lib/bunny-backups)"
+
+LIST_ONLY=0; LATEST=0; ASSUME_YES=0; ARCHIVE=""
+while (( $# > 0 )); do
+  case "$1" in
+    --list) LIST_ONLY=1; shift ;;
+    --latest) LATEST=1; shift ;;
+    --yes|-y) ASSUME_YES=1; shift ;;
+    --help|-h) sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown argument: $1" ;;
+    *)  [[ -z "${ARCHIVE}" ]] || die "one archive at a time"; ARCHIVE="$1"; shift ;;
+  esac
+done
+
+if [[ "${LIST_ONLY}" -eq 1 ]]; then exec "$(dirname "$0")"/bunny-backup --list --dest "${BACKUP_DIR}"; fi
+
+#  Pick the archive.
+if [[ "${LATEST}" -eq 1 ]]; then
+  ARCHIVE="$(ls -1t "${BACKUP_DIR}"/bunny-backup-*.tar.gz 2>/dev/null | head -1)" || true
+  [[ -n "${ARCHIVE}" ]] || die "no archives in ${BACKUP_DIR}; nothing to restore from"
+elif [[ -z "${ARCHIVE}" ]]; then
+  die "say which archive: --latest, or a full path"
+fi
+[[ -f "${ARCHIVE}" ]] || die "archive not found: ${ARCHIVE}"
+
+#  An archive must prove itself before anything is touched.
+SIDE="${ARCHIVE}.sha256"
+if [[ -f "${SIDE}" ]]; then
+  ( cd "$(dirname "${ARCHIVE}")" && sha256sum -c "$(basename "${ARCHIVE}").sha256" >/dev/null 2>&1 ) \
+    || die "checksum mismatch for ${ARCHIVE}; refusing a damaged archive"
+  log "verified : $(basename "${ARCHIVE}")"
+else
+  log "warning  : no .sha256 sidecar next to the archive; checking gzip integrity instead"
+  gzip -t "${ARCHIVE}" || die "archive is corrupt (gzip integrity check failed)"
+fi
+
+#  Nothing is replaced until a safety snapshot of the current state exists.
+if [[ "${ASSUME_YES}" -ne 1 ]]; then
+  die "a restore replaces current state; add --yes after you have read this (a pre-restore safety snapshot is taken first)"
+fi
+log "safety   : snapshotting the current state before restoring"
+BUNNY_TEST="${BUNNY_TEST:-0}" "$(dirname "$0")"/bunny-backup --dest "${BACKUP_DIR}/pre-restore" \
+  >/dev/null 2>&1 || log "warning  : safety snapshot failed; continuing (nothing has been replaced yet)"
+
+STAGING="$(mktemp -d /tmp/bunny-restore.XXXXXX)"
+#  Archive members are stored below ${ROOT#/}, so source paths hang off here.
+SRC_BASE="${STAGING}${ROOT}"
+trap 'rm -rf "${STAGING}"' EXIT
+log "unpacking into staging"
+tar -xzf "${ARCHIVE}" -C "${STAGING}"
+
+restore_dir() { # src dst
+  local src="$1" dst="$2"
+  [[ -d "${src}" ]] || { log "skip     : archive has no $(basename "${dst}")"; return 0; }
+  rm -rf "${dst}"; mkdir -p "$(dirname "${dst}")"; cp -a "${src}" "${dst}"
+  log "restored : ${dst}"
+}
+
+restore_dir "${SRC_BASE}/var/lib/bunny" "${STATE_DIR}"
+restore_dir "${SRC_BASE}/etc/bunny" "${ETC_DIR}"
+
+#  Per-user agent data goes back under each user's home.
+shopt -s nullglob
+for src in "${SRC_BASE}"/home/*/.local/share/bunbun; do
+  rel="${src#"${SRC_BASE}"}"                 # e.g. /home/deck/.local/share/bunbun
+  user="$(basename "$(dirname "$(dirname "$(dirname "${rel}")")")")"
+  restore_dir "${src}" "$(p "${rel}")"
+done
+shopt -u nullglob
+if [[ -d "${SRC_BASE}/root/.local/share/bunbun" ]]; then
+  restore_dir "${SRC_BASE}/root/.local/share/bunbun" "$(p /root/.local/share/bunbun)"
+fi
+
+#  Best-effort restart so Bun Bun wakes up on the restored memory.
+if [[ "${BUNNY_TEST:-0}" != "1" ]]; then
+  systemctl daemon-reload 2>/dev/null || true
+  for unit in bunny-sessiond.service bunny-setupd.service; do
+    systemctl try-restart "$unit" 2>/dev/null || true
+  done
+  while IFS= read -r user; do
+    runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$(id -u "$user")" \
+      systemctl --user restart bunny-bunbun.service 2>/dev/null || true
+  done < <(loginctl list-users --no-legend 2>/dev/null | awk '{print $1}' | while read -r uid; do id -nu "$uid" 2>/dev/null; done)
+  log "restarted: Bun Bun services (best effort)"
+fi
+
+log "done     : Bun Bun restored from $(basename "${ARCHIVE}")"

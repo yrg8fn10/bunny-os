@@ -21,6 +21,7 @@ from pathlib import Path
 THEME_NAME = "BunnyCursor"
 CANDIDATE_SRCS = (
     Path("/opt/bunbun/share/cursors/BunnyCursor"),
+    Path("/usr/share/icons/BunnyCursor"),
     Path("/opt/bunny/share/cursors/BunnyCursor"),
 )
 

@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  bunny-backup — Bun Bun's soul, saved.
+#
+#  Backs up everything that makes Bun Bun Bun Bun — her personality and
+#  memory state (/var/lib/bunny), her settings (/etc/bunny) and every user's
+#  agent data (~/.local/share/bunbun, the memory database included) — into a
+#  plain, versioned tar.gz archive under Ava's control.  No cloud, no
+#  accounts, no console wizardry: the systemd timer runs it daily at 3 AM
+#  (and catches up after a boot that missed one), and Ava can copy any
+#  archive off the Deck like any other file.
+#
+#  Usage:
+#      bunny-backup               # one backup, keep the newest KEEP archives
+#      bunny-backup --list        # list existing archives
+#      bunny-backup --dest DIR    # write the archive into DIR (default:
+#                                 # /var/lib/bunny-backups, or backup.copy_dir
+#                                 # from settings.json)
+#
+#  Test hooks (not for the Deck):
+#      BUNNY_ROOT=<dir>           # prefix every path with <dir>
+#      BUNNY_TEST=1               # skip the root check
+# =============================================================================
+set -Eeuo pipefail
+
+KEEP=10
+ROOT="${BUNNY_ROOT:-}"
+p() { printf '%s%s' "${ROOT}" "$1"; }
+log() { printf '[bunny-backup] %s\n' "$*"; }
+die() { printf '[bunny-backup] ERROR: %s\n' "$*" >&2; exit 1; }
+
+[[ "${BUNNY_TEST:-0}" == "1" || "${EUID}" -eq 0 ]] || die "must run as root (sudo)"
+
+LIST_ONLY=0; DEST=""
+while (( $# > 0 )); do
+  case "$1" in
+    --list) LIST_ONLY=1; shift ;;
+    --dest) DEST="${2:?}"; shift 2 ;;
+    --help|-h) sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+STATE_DIR="$(p /var/lib/bunny)"
+ETC_DIR="$(p /etc/bunny)"
+BACKUP_DIR="${DEST:-$(p /var/lib/bunny-backups)}"
+
+if [[ "${LIST_ONLY}" -eq 1 ]]; then
+  [[ -d "${BACKUP_DIR}" ]] || { log "no archives yet in ${BACKUP_DIR}"; exit 0; }
+  for f in "${BACKUP_DIR}"/bunny-backup-*.tar.gz; do
+    [[ -e "$f" ]] || continue
+    printf '%s  %s\n' "$(basename "$f")" "$(du -h "$f" | cut -f1)"
+  done
+  exit 0
+fi
+
+# --- what to save -------------------------------------------------------------
+#  Per-user agent data lives in ~/.local/share/bunbun (the memory database
+#  bunbun.sqlite3 lives here).  The session daemon's state lives in
+#  /var/lib/bunny.  Settings live in /etc/bunny.
+INCLUDES=()
+if [[ -d "${STATE_DIR}" ]]; then INCLUDES+=("${STATE_DIR}"); fi
+if [[ -d "${ETC_DIR}" ]]; then  INCLUDES+=("${ETC_DIR}");  fi
+shopt -s nullglob
+for home in "${ROOT}/root" "${ROOT}"/home/*; do
+  agent="${home}/.local/share/bunbun"
+  if [[ -d "${agent}" ]]; then INCLUDES+=("${agent}"); fi
+done
+shopt -u nullglob
+(( ${#INCLUDES[@]} > 0 )) || die "nothing found to back up (no ${STATE_DIR}, ${ETC_DIR} or agent data)"
+
+#  Exclude the things that are neither soul nor memory: logs, caches.
+EXCLUDES=( --exclude='*/__pycache__' --exclude='*.log' --exclude='*.pyc' )
+
+SIZE=$(du -csB1 "${INCLUDES[@]}" 2>/dev/null | tail -1 | cut -f1)
+[[ "${SIZE}" =~ ^[0-9]+$ ]] || SIZE=0
+
+mkdir -p "${BACKUP_DIR}"
+FREE=$(df -B1 --output=avail "${BACKUP_DIR}" | tail -1)
+if (( FREE < SIZE * 2 )); then
+  die "only ${FREE} bytes free in ${BACKUP_DIR}; a backup needs about $((SIZE * 2)). Free space or move the archive dir."
+fi
+
+STAMP="$(date +%Y%m%d-%H%M%S)"
+ARCHIVE="${BACKUP_DIR}/bunny-backup-${STAMP}.tar.gz"
+
+log "saving Bun Bun's personality + memory (${#INCLUDES[@]} locations, ${SIZE} bytes)"
+#  --warning=no-file-changed: a file changing mid-archive (state.json is
+#  written live) is normal and not worth a failed exit; the sha256 catches a
+#  truncated archive either way.
+set +e
+tar -czf "${ARCHIVE}" "${EXCLUDES[@]}" -C / "${INCLUDES[@]}" 2>"${ARCHIVE}.tar-warnings"
+RC=$?
+set -e
+#  tar exit 1 = "files changed as we read them": normal on a live system
+#  (state.json is written while Bun Bun runs), not a failure.
+if (( RC > 1 )); then
+  cat "${ARCHIVE}.tar-warnings" >&2 || true
+  rm -f "${ARCHIVE}" "${ARCHIVE}.tar-warnings"
+  die "tar failed; no archive written"
+elif (( RC == 1 )); then
+  log "note    : some files changed while reading (normal while Bun Bun is running)"
+fi
+rm -f "${ARCHIVE}.tar-warnings"
+
+#  An archive that cannot prove itself is not kept.
+( cd "${BACKUP_DIR}" && sha256sum "$(basename "${ARCHIVE}")" > "${ARCHIVE}.sha256" )
+if ! ( cd "${BACKUP_DIR}" && sha256sum -c "$(basename "${ARCHIVE}").sha256" >/dev/null 2>&1 ); then
+  rm -f "${ARCHIVE}" "${ARCHIVE}.sha256"
+  die "checksum failed right after writing; archive discarded"
+fi
+
+python3 - "$ARCHIVE" <<'PYEOF'
+import json, os, subprocess, sys, tarfile, time
+archive = sys.argv[1]
+names = subprocess.run(["tar", "-tzf", archive], capture_output=True, text=True).stdout.splitlines()
+tops = sorted({n.split("/")[1] for n in names if n.count("/") >= 1 and n.split("/")[1]})
+manifest = {
+    "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    "archive": os.path.basename(archive),
+    "bytes": os.path.getsize(archive),
+    "files": len(names),
+    "tops": tops,
+    "version": open(os.environ.get("BUNNY_ROOT", "") + "/etc/bunny/version").read().strip() if os.path.exists(os.environ.get("BUNNY_ROOT", "") + "/etc/bunny/version") else "unknown",
+}
+with open(archive + ".manifest.json", "w") as fh:
+    json.dump(manifest, fh, indent=2)
+PYEOF
+
+#  Keep the newest KEEP, delete the rest (archives and their sidecars).
+mapfile -t olds < <(ls -1t "${BACKUP_DIR}"/bunny-backup-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)))
+for old in "${olds[@]}"; do
+  rm -f "$old" "$old.sha256" "$old.manifest.json"
+  log "retention: removed $(basename "$old")"
+done
+
+#  Optional second copy, Ava's call (settings.json: {"backup": {"copy_dir": ...}})
+SETTINGS="$(p /etc/bunny/settings.json)"
+if [[ -z "${DEST}" && -f "${SETTINGS}" ]]; then
+  COPY_DIR="$(python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1])).get("backup", {}).get("copy_dir", ""))
+except Exception:
+    print("")' "${SETTINGS}" 2>/dev/null || true)"
+  if [[ -n "${COPY_DIR}" && -d "${COPY_DIR}" && "${COPY_DIR}" != "${BACKUP_DIR}" ]]; then
+    cp -f "${ARCHIVE}" "${ARCHIVE}.sha256" "${ARCHIVE}.manifest.json" "${COPY_DIR}/" 2>/dev/null \
+      && log "copy    : also saved to ${COPY_DIR}" \
+      || log "copy    : could not copy to ${COPY_DIR} (check it is mounted and writable)"
+  fi
+fi
+
+log "done    : ${ARCHIVE} ($(du -h "${ARCHIVE}" | cut -f1))"

@@ -185,9 +185,14 @@ if [[ -d "${HERE}/cursors" ]]; then
   run rm -rf "${DESTDIR}/usr/share/icons/BunnyCursor"
   run install -d -m 0755 "${DESTDIR}/usr/share/icons"
   run cp -a "${HERE}/cursors/." "${DESTDIR}/usr/share/icons/BunnyCursor/"
+  # The paw installer (bunny-cursor-install) looks for its source under
+  # /opt/bunbun/share/cursors, so the theme lands in BOTH places.
+  run install -d -m 0755 "${DESTDIR}/opt/bunbun/share/cursors"
+  run rm -rf "${DESTDIR}/opt/bunbun/share/cursors/BunnyCursor"
+  run cp -a "${HERE}/cursors/." "${DESTDIR}/opt/bunbun/share/cursors/BunnyCursor/"
   find "${DESTDIR}/usr/share/icons/BunnyCursor" -type d -exec chmod 0755 {} + 2>/dev/null || true
   find "${DESTDIR}/usr/share/icons/BunnyCursor" -type f -exec chmod 0644 {} + 2>/dev/null || true
-  info "cursors  : /usr/share/icons/BunnyCursor (BunnyCursor theme)"
+  info "cursors  : /usr/share/icons/BunnyCursor + /opt/bunbun/share/cursors/BunnyCursor"
 else
   warn "cursor payload missing; the desktop keeps the host default cursor"
 fi
@@ -415,6 +420,57 @@ EOF
   else
     info "[destdir] unit installed, systemctl not run"
   fi
+fi
+
+# --- 3b-bis. Bun Bun's soul-saver (backup + restore) ------------------------------
+#  Broken hardware never means losing her: a daily versioned backup of her
+#  personality, memory and settings, run by systemd at 3 AM (catching up after
+#  a missed boot), with bunny-restore to bring her back on a fresh install.
+if [[ -f "${HERE}/bin/bunny-backup" && -f "${HERE}/bin/bunny-restore" ]]; then
+  step "Installing bunny-backup (soul-saver)"
+  put "${DESTDIR}${UNIT_DIR}/bunny-backup.service" <<EOF
+[Unit]
+Description=Bun Bun personality + memory backup
+After=local-fs.target time-sync.target
+
+[Service]
+Type=oneshot
+ExecStart=${BIN}/bunny-backup
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal
+EOF
+  put "${DESTDIR}${UNIT_DIR}/bunny-backup.timer" <<EOF
+[Unit]
+Description=Daily Bun Bun personality + memory backup at 03:00
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+RandomizedDelaySec=15m
+Unit=bunny-backup.service
+
+[Install]
+WantedBy=timers.target
+EOF
+  chmod 0644 "${DESTDIR}${UNIT_DIR}/bunny-backup.service" "${DESTDIR}${UNIT_DIR}/bunny-backup.timer" 2>/dev/null || true
+  if [[ -n "${BUNNY_INSTALL_IMAGE:-}" ]]; then
+    # Image build: enable only; there is no PID 1 to run it yet.
+    run systemctl enable bunny-backup.timer
+  elif [[ -z "${DESTDIR}" ]]; then
+    run systemctl daemon-reload
+    run systemctl enable --now bunny-backup.timer
+    if (( DRY_RUN == 0 )); then
+      # First backup right now, so her soul is saved from day one.
+      "${BIN}/bunny-backup" || warn "first backup failed; the 3 AM timer will retry"
+    fi
+  else
+    info "[destdir] backup units installed, systemctl not run"
+  fi
+  info "backup   : daily at 3 AM into /var/lib/bunny-backups (bunny-restore to bring her back)"
+else
+  warn "backup payload missing; Bun Bun's personality and memory will not be backed up"
 fi
 
 # --- 3c. the Bun Bun agent user service -----------------------------------------
