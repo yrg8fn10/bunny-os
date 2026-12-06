@@ -141,6 +141,16 @@ if [[ -z "${DESTDIR}" && -x "${BIN}/bunny-taskbar" ]]; then
     if runuser -u "$user" -- env "XDG_RUNTIME_DIR=${rtd}" sh -c \
         "setsid '\${BIN}/bunny-taskbar' >/dev/null 2>&1 &" >/dev/null 2>&1; then
       info "dock launched live for ${user}"
+    fi
+    # Ava's rule (Dec 5 2026): the visible dock is the NATIVE QML applet on
+    # the stock Plasma panel (skinned, never hidden). Wire it per user.
+    if [[ -x "${BIN}/bunny-taskbar-native" ]]; then
+      if runuser -u "$user" -- env "XDG_RUNTIME_DIR=${rtd}" \
+          "${BIN}/bunny-taskbar-native" >/dev/null 2>&1; then
+        info "native panel wired for ${user}"
+      else
+        warn "native panel wiring skipped for ${user}; it retries at next login"
+      fi
     else
       info "live launch skipped for ${user}; the dock starts on next Desktop Mode login"
     fi

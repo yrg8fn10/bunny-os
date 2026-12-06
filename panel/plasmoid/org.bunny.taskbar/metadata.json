@@ -1,0 +1,23 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "ava@bunnyos.local",
+                "Name": "Bunny OS"
+            }
+        ],
+        "BugReportUrl": "",
+        "Description": "Bun Bun's native desktop dock: her icon, the app launchers and the clock, living on the real Plasma panel. No browser anywhere.",
+        "Icon": "org.bunny.taskbar",
+        "Id": "org.bunny.taskbar",
+        "License": "MIT",
+        "Name": "Bunny taskbar",
+        "ServiceTypes": [
+            "Plasma/Applet"
+        ],
+        "Version": "1.0"
+    },
+    "X-Plasma-API": "declarativeappletscript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

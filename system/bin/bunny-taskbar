@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""bunny-taskbar - the Bun Bun desktop dock (the Mac-like cute taskbar).
+"""bunny-taskbar - Bun Bun's desktop dock API (headless, loopback-only).
 
-Desktop Mode only: a small frameless Chromium window pinned to the bottom
-edge of the screen by KWin window rules, serving the dock UI from
-``/taskbar`` inside the Control Panel's own UI directory. It is a normal
-compositor client, not a Steam replacement, and never touches Game Mode.
+Since pre30 the Bunny taskbar is NATIVE: the visible dock is the QML applet
+org.bunny.taskbar living ON the stock Plasma panel (Ava's rule, Dec 5 2026:
+a real taskbar made of real taskbar technology, never a browser or a
+Chromium window dressed up as one). This script is the local API the applet
+talks to: app state + launching, Bun Bun's brain health, her greeting, chat
+and voice, all bound to 127.0.0.1 only.
 
-Bun Bun lives IN the dock (never a separate app, never the web homepage):
-tapping her icon summons her BODY - a little popup anchored directly under
-her icon (KWin rule), with a speech bubble and her Serena voice, talking
-to the local MAM brain on 127.0.0.1. Tapping her icon again puts her away.
+Desktop Mode only; Game Mode is never touched. Bun Bun lives IN the panel:
+tapping her icon in the applet summons her BODY as a native popup dialog
+(speech bubble, Serena voice, the local MAM brain on 127.0.0.1).
 
 Security posture mirrors bunny-panel-bridge:
   * binds 127.0.0.1 only,
@@ -18,6 +19,9 @@ Security posture mirrors bunny-panel-bridge:
   * serves a fixed whitelist of taskbar paths (no traversal),
   * launches a fixed whitelist of apps (no arbitrary commands),
   * proxies chat only to the loopback brain, JSON only, size-capped.
+
+The legacy web dock UI is still served for compatibility, but nothing
+launches a browser window any more: the server is headless by design.
 """
 from __future__ import annotations
 
@@ -39,8 +43,6 @@ from pathlib import Path
 LOG = logging.getLogger("bunny-taskbar")
 MAX_BODY = 4 * 1024
 BRAIN_PORT = int(os.environ.get("BUNBUN_PORT") or 8422)
-POPUP_W, POPUP_H = 340, 470
-POPUP_DESCRIPTION = "Bunny popup"
 
 # Cute openers for the first summon of a session. All-ages, warm.
 GREETINGS = (
@@ -69,7 +71,6 @@ def _resolve_ui_dir(sub):
 
 DEFAULT_UI = _resolve_ui_dir("taskbar")
 DEFAULT_PORT = 8433
-RULE_DESCRIPTION = "Bunny taskbar dock"
 
 # The dock's launchers. A fixed whitelist: the web UI cannot name anything.
 # Bun Bun is NOT here on purpose: she is summoned by the popup toggle, and
@@ -268,22 +269,10 @@ def make_handler(ui: Path, state: dict):
                 self._json(200 if ok else 409, {"launched": ok})
                 return
             if self.path == "/api/popup":
-                result = toggle_popup()
-                greet = None
-                if result.get("open"):
-                    greet = GREETINGS[int(time.time()) % len(GREETINGS)]
-                    if not state.get("greeted"):
-                        state["greeted"] = True
-                    # Her voice greets out loud through the brain's own
-                    # pipeline; best effort and never blocking the popup.
-                    threading.Thread(
-                        target=lambda: (brain_wake(),
-                                        brain_request("POST", "/v1/say",
-                                                      {"text": greet}, 15.0)),
-                        daemon=True,
-                    ).start()
-                result["greet"] = greet
-                self._json(200, result)
+                # Compat: her popup is a native Plasma dialog inside the
+                # panel applet now (pre30). Old callers get a polite no.
+                self._json(200, {"open": False,
+                                 "reason": "the popup is native now"})
                 return
             if self.path == "/api/greet":
                 greet = None if state.get("greeted") else \
@@ -350,195 +339,7 @@ def serve_forever(ui: Path, port: int, state: dict) -> ThreadingHTTPServer:
     return server
 
 
-# --- Bun Bun's popup window --------------------------------------------------
-def popup_running() -> bool:
-    probe = subprocess.run(["pgrep", "-f", "bunny-popup-profile"],
-                           capture_output=True, text=True)
-    return probe.returncode == 0 and probe.stdout.strip() != ""
-
-
-def popup_anchor(width: int, height: int) -> tuple[int, int]:
-    """Where she pops up: directly under her dock icon, above the bar."""
-    sw, sh = screen_size()
-    bar_w = min(sw - 60, 980)
-    x0 = max(0, (sw - bar_w) // 2)
-    icon_cx = x0 + 46          # the bunbun icon is the first item in the dock
-    x = min(max(8, icon_cx - width // 2), max(8, sw - width - 8))
-    y = max(8, sh - height - 108)   # 92px bar + 8px gap + a little air
-    return x, y
-
-
-def _write_kwin_rule(description: str, wmclass: str, width: int, height: int,
-                     x: int, y: int) -> bool:
-    """Write/refresh one KWin window rule, reusing its group when present."""
-    helper = shutil.which("kwriteconfig6") or shutil.which("kwriteconfig5")
-    if not helper:
-        LOG.warning("no kwriteconfig; %s will open unpinned", description)
-        return False
-
-    rules_file = Path(os.environ.get("HOME", "/tmp")) / ".config" / "kwinrulesrc"
-    group = "1"
-    if rules_file.exists():
-        existing = [line.strip()[1:-1] for line in
-                    rules_file.read_text(errors="replace").splitlines()
-                    if line.strip().startswith("[") and line.strip().endswith("]")]
-        reader = shutil.which("kreadconfig6") or shutil.which("kreadconfig5")
-        # Reuse the group that already carries this description (a re-toggle
-        # must refresh its rule, never stack a second one).
-        if reader:
-            for name in existing:
-                if not name.isdigit():
-                    continue
-                try:
-                    probe = subprocess.run(
-                        [reader, "--file", str(rules_file), "--group", name,
-                         "--key", "Description"], capture_output=True, text=True,
-                        timeout=5)
-                except (OSError, subprocess.SubprocessError):
-                    continue
-                if probe.stdout.strip() == description:
-                    group = name
-                    break
-        if not group or (group not in existing and group != "1"):
-            free = 1
-            taken = {name for name in existing if name.isdigit()}
-            while str(free) in taken:
-                free += 1
-            group = str(free)
-
-    values = {
-        "Description": description,
-        "enabled": "true",
-        "types": "1",
-        "wmclass": wmclass,
-        "wmclassmatch": "1",
-        "wmclasscomplete": "1",
-        "sizerule": "3",
-        "size": f"({width},{height})",
-        "positionrule": "3",
-        "position": f"({x},{y})",
-        "noborder": "true",
-        "noborderrule": "3",
-        "skiptaskbar": "true",
-        "skiptaskbarrule": "3",
-        "skippager": "true",
-        "skippagerrule": "3",
-        "keepabove": "true",
-        "keepaboverule": "3",
-    }
-    try:
-        for key, value in values.items():
-            subprocess.run(
-                [helper, "--file", str(rules_file), "--group", group,
-                 "--key", key, value],
-                check=True, capture_output=True, timeout=5,
-            )
-    except (OSError, subprocess.SubprocessError) as err:
-        LOG.warning("writing the %s window rule failed: %s", description, err)
-        return False
-
-    for qdbus in ("qdbus6", "qdbus-qt6", "qdbus", "dbus-send"):
-        if shutil.which(qdbus):
-            cmd = [qdbus, "org.kde.KWin", "/KWin", "reconfigure"]
-            if qdbus == "dbus-send":
-                cmd = ["dbus-send", "--type=method_call", "--print-reply",
-                       "--dest=org.kde.KWin", "/KWin",
-                       "org.freedesktop.DBus.Peer.Ping"]
-            try:
-                subprocess.run(cmd, capture_output=True, timeout=5)
-                break
-            except OSError:
-                continue
-    LOG.info("%s rule pinned: %dx%d at (%d,%d) in kwinrulesrc group %s",
-             description, width, height, x, y, group)
-    return True
-
-
-def pin_kwin_rule(width: int, height: int) -> bool:
-    """Force the dock window to the bottom-centre with KWin window rules."""
-    sw, sh = screen_size()
-    bar_w = min(sw - 60, 980)
-    bar_h = 92
-    x = max(0, (sw - bar_w) // 2)
-    y = max(0, sh - bar_h - 8)
-    return _write_kwin_rule(RULE_DESCRIPTION, "bunny-taskbar", bar_w, bar_h, x, y)
-
-
-def pin_popup_rule() -> bool:
-    """Anchor Bun Bun's popup right under her dock icon."""
-    x, y = popup_anchor(POPUP_W, POPUP_H)
-    return _write_kwin_rule(POPUP_DESCRIPTION, "bunny-popup",
-                            POPUP_W, POPUP_H, x, y)
-
-
-def toggle_popup() -> dict:
-    """Summon or dismiss Bun Bun's popup (her body, one tap each way)."""
-    if popup_running():
-        subprocess.run(["pkill", "-f", "bunny-popup-profile"], capture_output=True)
-        LOG.info("popup dismissed")
-        return {"open": False}
-    pin_popup_rule()
-    browser = find_browser()
-    if not browser:
-        LOG.error("no Chromium-family browser found; cannot open the popup")
-        return {"open": False, "error": "no browser"}
-    profile = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) \
-        / "bunny" / "popup-profile"
-    subprocess.Popen(
-        [
-            *browser,
-            "--app=http://127.0.0.1:%d/popup" % _PORT[0],
-            "--window-size=%d,%d" % (POPUP_W, POPUP_H),
-            "--class=bunny-popup",
-            "--user-data-dir=" + str(profile),
-            "--no-first-run",
-            "--disable-features=Translate",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    LOG.info("popup summoned")
-    return {"open": True}
-
-
-def screen_size() -> tuple[int, int]:
-    try:
-        out = subprocess.run(
-            ["kscreen-doctor", "-o"], capture_output=True, text=True, timeout=5
-        ).stdout
-        for token in out.split():
-            if "x" in token and token.replace("x", "").isdigit() and "," not in token:
-                width, _, height = token.partition("x")
-                return int(width), int(height)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-    return 1280, 800  # the Deck's own resolution
-
-
-def find_browser() -> list[str] | None:
-    env = os.environ.get("BUNNY_BROWSER")
-    if env and shutil.which(env):
-        return [env]
-    for candidate in ("chromium", "chromium-browser", "google-chrome-stable",
-                      "google-chrome", "microsoft-edge", "brave-browser"):
-        path = shutil.which(candidate)
-        if path:
-            return [path]
-    # Bazzite and SteamOS may only carry a Chromium-family browser as a
-    # flatpak; bunny-panel already falls back this way, so the dock does too.
-    if shutil.which("flatpak"):
-        for app in ("org.chromium.Chromium", "com.google.Chrome", "com.brave.Browser"):
-            try:
-                probe = subprocess.run(["flatpak", "info", app],
-                                       capture_output=True, timeout=10)
-            except (OSError, subprocess.SubprocessError):
-                continue
-            if probe.returncode == 0:
-                return ["flatpak", "run", app]
-    return None
-
-
+# The bound port of the dock API (set once serve_forever runs).
 # The bound port, shared with the popup launcher (set once serve_forever runs).
 _PORT = [DEFAULT_PORT]
 
@@ -559,9 +360,23 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="bunny-taskbar: %(message)s")
 
     if args.quit:
-        subprocess.run(["pkill", "-f", "bunny-popup-profile"], capture_output=True)
-        subprocess.run(["pkill", "-f", "bunny-taskbar-profile"], capture_output=True)
-        subprocess.run(["pkill", "-f", "system/bin/bunny-taskbar"], capture_output=True)
+        # Kill the dock API and any browser-era leftovers, but never the
+        # process running this --quit itself (its own cmdline matches).
+        me = os.getpid()
+        for pid in Path("/proc").iterdir():
+            if not pid.name.isdigit() or int(pid.name) == me:
+                continue
+            try:
+                cmd = (pid / "cmdline").read_bytes().replace(b"\x00", b" ").decode(
+                    "utf-8", "replace")
+            except OSError:
+                continue
+            if ("bunny-taskbar" in cmd or "bunny-popup-profile" in cmd) \
+                    and "--quit" not in cmd:
+                try:
+                    os.kill(int(pid.name), 15)
+                except OSError:
+                    pass
         print("bunny-taskbar: stopped")
         return 0
 
@@ -603,30 +418,8 @@ def main() -> int:
             pass
         return 0
 
-    if not args.no_pin:
-        pin_kwin_rule(0, 0)
-
-    browser = find_browser()
-    if not browser:
-        LOG.error("no Chromium-family browser found; the dock UI is served at "
-                  "http://127.0.0.1:%d - open it manually", args.port)
-        return 1
-    profile = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "bunny" / "taskbar-profile"
-    subprocess.Popen(
-        [
-            *browser,
-            "--app=http://127.0.0.1:%d/" % args.port,
-            "--window-size=980,92",
-            "--class=bunny-taskbar",
-            "--user-data-dir=" + str(profile),
-            "--no-first-run",
-            "--disable-features=Translate",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    LOG.info("dock window launched")
+    LOG.info("headless dock API ready; the visible dock is the native "
+             "Plasma panel applet (org.bunny.taskbar)")
     try:
         while True:
             time.sleep(3600)

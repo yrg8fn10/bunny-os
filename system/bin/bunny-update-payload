@@ -733,6 +733,29 @@ def install_extras(top):
         except Exception:
             log("system wallpaper mirror skipped (read-only /usr); /var/lib copy is live")
 
+    # The native Plasma panel pieces (Ava's rule: real taskbar, zero
+    # browser). Stage them under /opt/bunbun so bunny-taskbar-native can
+    # drop them into the desktop user's plasma data dirs.
+    for name, sub in (("plasmoid", "plasmoid"), ("plasma-theme", "plasma-theme")):
+        nsrc = os.path.join(top, name)
+        if os.path.isdir(nsrc):
+            try:
+                ndst = os.path.join(args_opt_dir, sub)
+                os.makedirs(ndst, exist_ok=True)
+                for entry in sorted(os.listdir(nsrc)):
+                    src_item = os.path.join(nsrc, entry)
+                    dst_item = os.path.join(ndst, entry)
+                    if os.path.isdir(dst_item):
+                        shutil.rmtree(dst_item)
+                    shutil.copytree(src_item, dst_item)
+                    if os.geteuid() == 0:
+                        for root_dir, dirs, files in os.walk(dst_item):
+                            for fname in files:
+                                os.chmod(os.path.join(root_dir, fname), 0o644)
+                log("%s staged into %s" % (name, ndst))
+            except Exception as e:
+                log("%s staging failed: %r" % (name, e))
+
     tsrc = os.path.join(top, "decky-theme", "bunny-cute")
     if os.path.isdir(tsrc):
         deck = _find_desktop_user()

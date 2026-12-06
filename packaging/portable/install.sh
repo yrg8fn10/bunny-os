@@ -193,6 +193,21 @@ if [[ -d "${HERE}/cursors" ]]; then
   find "${DESTDIR}/usr/share/icons/BunnyCursor" -type d -exec chmod 0755 {} + 2>/dev/null || true
   find "${DESTDIR}/usr/share/icons/BunnyCursor" -type f -exec chmod 0644 {} + 2>/dev/null || true
   info "cursors  : /usr/share/icons/BunnyCursor + /opt/bunbun/share/cursors/BunnyCursor"
+
+  # The native Plasma panel pieces: the QML applet + the Bunny panel theme.
+  # The stock panel stays enabled; ours skins it and rides it.
+  if [[ -d "${HERE}/plasmoid/org.bunny.taskbar" ]]; then
+    run install -d -m 0755 "${DESTDIR}/usr/share/plasma/plasmoids"
+    run rm -rf "${DESTDIR}/usr/share/plasma/plasmoids/org.bunny.taskbar"
+    run cp -a "${HERE}/plasmoid/org.bunny.taskbar" "${DESTDIR}/usr/share/plasma/plasmoids/org.bunny.taskbar"
+    info "plasmoid : /usr/share/plasma/plasmoids/org.bunny.taskbar (native taskbar applet)"
+  fi
+  if [[ -d "${HERE}/plasma-theme/Bunny" ]]; then
+    run install -d -m 0755 "${DESTDIR}/usr/share/plasma/desktoptheme"
+    run rm -rf "${DESTDIR}/usr/share/plasma/desktoptheme/Bunny"
+    run cp -a "${HERE}/plasma-theme/Bunny" "${DESTDIR}/usr/share/plasma/desktoptheme/Bunny"
+    info "theme    : /usr/share/plasma/desktoptheme/Bunny (panel skin)"
+  fi
 else
   warn "cursor payload missing; the desktop keeps the host default cursor"
 fi

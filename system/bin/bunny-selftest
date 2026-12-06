@@ -168,8 +168,17 @@ if (( ! session )); then
   done
 fi
 if (( session )); then
-  if pgrep -f "bunny-taskbar" >/dev/null 2>&1; then
-    row taskbar_live PASS "the dock is running in the live desktop session"
+  plasmoid_present=0
+  for pdir in /usr/share/plasma/plasmoids/org.bunny.taskbar \
+              "${DECK_HOME:-/var/home/user}/.local/share/plasma/plasmoids/org.bunny.taskbar"; do
+    [[ -f "$pdir/metadata.json" ]] && { plasmoid_present=1; break; }
+  done
+  if pgrep -f "bunny-taskbar-profile\|bunny-popup-profile" >/dev/null 2>&1; then
+    row taskbar_live WARN "the old browser dock window is still running; run bunny-taskbar --quit"
+  elif pgrep -f "bunny-taskbar" >/dev/null 2>&1 && (( plasmoid_present )); then
+    row taskbar_live PASS "headless dock API running and the native panel applet installed"
+  elif pgrep -f "bunny-taskbar" >/dev/null 2>&1; then
+    row taskbar_live WARN "dock API running but the native panel applet is missing (next update wires it)"
   else
     row taskbar_live FAIL "a desktop session is live but the dock process is not running"
   fi
@@ -185,18 +194,29 @@ else
 fi
 
 # --- her cursor, her popup, the panel swap, and CSS Loader health -----------
-popup_html=""
-for cand in "$OPT/panel/ui/taskbar/popup/index.html" "/opt/bunny/panel/ui/taskbar/popup/index.html"; do
-  [[ -f "$cand" ]] && { popup_html="$cand"; break; }
+plasmoid_qml=""
+for cand in /usr/share/plasma/plasmoids/org.bunny.taskbar/contents/ui/main.qml \
+            "${DECK_HOME:-/var/home/user}/.local/share/plasma/plasmoids/org.bunny.taskbar/contents/ui/main.qml"; do
+  [[ -f "$cand" ]] && { plasmoid_qml="$cand"; break; }
 done
-popup_img=""
-for cand in "$OPT/panel/ui/taskbar/img/bunbun-avatar.png" "/opt/bunny/panel/ui/taskbar/img/bunbun-avatar.png"; do
-  [[ -f "$cand" ]] && { popup_img="$cand"; break; }
+theme_colors=""
+for cand in /usr/share/plasma/desktoptheme/Bunny/colors \
+            "${DECK_HOME:-/var/home/user}/.local/share/plasma/desktoptheme/Bunny/colors"; do
+  [[ -f "$cand" ]] && { theme_colors="$cand"; break; }
 done
-if [[ -n "$popup_html" && -n "$popup_img" ]]; then
-  row popup PASS "popup UI and Bun Bun's body asset present"
+applet_wired=0
+if [[ -f "${DECK_HOME:-/var/home/user}/.config/plasma-org.kde.plasma.desktop-appletsrc" ]] \
+    && grep -q "org.bunny.taskbar" "${DECK_HOME:-/var/home/user}/.config/plasma-org.kde.plasma.desktop-appletsrc" 2>/dev/null; then
+  applet_wired=1
+fi
+if [[ -n "$plasmoid_qml" && -n "$theme_colors" ]]; then
+  if (( applet_wired )); then
+    row panel PASS "native panel applet + Bunny theme installed and wired to the stock panel"
+  else
+    row panel WARN "native applet + theme installed; the panel wiring runs at next login (bunny-taskbar-native)"
+  fi
 else
-  row popup FAIL "popup html: ${popup_html:-none}, avatar: ${popup_img:-none}"
+  row panel FAIL "plasmoid qml: ${plasmoid_qml:-none}, theme: ${theme_colors:-none}"
 fi
 
 cursor_theme=""

@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""bunny-taskbar-native - wire the NATIVE Bunny taskbar into Plasma.
+
+Ava's rule (Dec 5 2026): the Bunny taskbar is a REAL native taskbar - a QML
+plasma applet (org.bunny.taskbar) living ON the stock Plasma panel, which
+stays enabled and gets skinned by the Bunny desktop theme. Never a browser,
+never a Chromium window dressed up as one. This script performs the per-user
+wiring, idempotently and without ever removing or disabling anything of
+Plasma's own:
+
+  1. installs the plasmoid + the Bunny theme into ~/.local/share/plasma
+     (from /opt/bunbun when the updater staged them; /usr/share copies win
+     nothing, the user copy always loads),
+  2. applies the Bunny desktop theme (plasma-apply-desktoptheme, falling
+     back to plasmarc),
+  3. adds the applet to the existing bottom panel in appletsrc, with a
+     timestamped backup first, and only if it is not already there,
+  4. clears the browser-era KWin window rules for the old dock/popup windows,
+  5. stops the leftover browser dock/popup processes,
+  6. restarts plasmashell so the panel comes back with Bun Bun on it.
+
+Safe to run repeatedly (rewire calls it at every login and update apply).
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PLASMOID_NAME = "org.bunny.taskbar"
+THEME_NAME = "Bunny"
+SOURCES = (
+    ("/opt/bunbun/plasmoid", "/opt/bunbun/plasma-theme"),
+    ("/opt/bunny/plasmoid", "/opt/bunny/plasma-theme"),
+)
+
+APPLET_HEADER = re.compile(r"^\[Containments\]\[(\d+)\]$", re.M)
+APPLET_SUB = re.compile(r"^\[Containments\]\[(\d+)\]\[Applets\]\[(\d+)\]", re.M)
+
+
+def log(msg: str) -> None:
+    print("bunny-taskbar-native: %s" % msg, flush=True)
+
+
+def resolve_user() -> tuple[str, str, bool]:
+    """Return (user, home, running_as_root)."""
+    if os.geteuid() == 0:
+        name = os.environ.get("SUDO_USER", "").strip()
+        if not name:
+            for line in Path("/etc/passwd").read_text(errors="replace").splitlines():
+                fields = line.split(":")
+                if len(fields) >= 6 and fields[2].isdigit() and int(fields[2]) >= 1000:
+                    name = fields[0]
+                    break
+        if name:
+            for line in Path("/etc/passwd").read_text(errors="replace").splitlines():
+                fields = line.split(":")
+                if fields[0] == name:
+                    return name, fields[5], True
+        return "", "", True
+    home = os.path.expanduser("~")
+    return os.environ.get("USER", "user"), home, False
+
+
+def as_user(cmd: list, uid: int | None, timeout: int = 60):
+    """Run a command in the target user's session (best effort)."""
+    env_prefix = ["env", "XDG_RUNTIME_DIR=/run/user/%d" % uid] if uid else []
+    try:
+        if os.geteuid() == 0 and uid:
+            return subprocess.run(
+                ["runuser", "-u", cmd_user, "--", *env_prefix, *cmd],
+                capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as err:
+        return type("R", (), {"returncode": 1, "stdout": "", "stderr": str(err)})()
+
+
+cmd_user = ""
+
+
+def find_desktop_uid(user: str) -> int:
+    for line in Path("/etc/passwd").read_text(errors="replace").splitlines():
+        fields = line.split(":")
+        if fields[0] == user and fields[2].isdigit():
+            return int(fields[2])
+    return 0
+
+
+def stage_user_packages(home: str) -> None:
+    """Copy the plasmoid + theme into the user's plasma data dirs."""
+    for src_root, dst_sub in (("plasmoid", "plasma/plasmoids"),
+                              ("plasma-theme", "plasma/desktoptheme")):
+        for base, _ in SOURCES:
+            src = Path(base) / src_root
+            if not src.is_dir():
+                continue
+            if src_root == "plasmoid":
+                src = src / PLASMOID_NAME
+                dst_name = PLASMOID_NAME
+            else:
+                src = src / THEME_NAME
+                dst_name = THEME_NAME
+            dst = Path(home) / ".local/share" / dst_sub / dst_name
+            if not src.is_dir():
+                continue
+            try:
+                if dst.exists():
+                    shutil.rmtree(dst)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(src, dst)
+                if os.geteuid() == 0:
+                    import pwd
+                    pw = pwd.getpwnam(cmd_user)
+                    for path in [dst, *dst.rglob("*")]:
+                        os.chown(path, pw.pw_uid, pw.pw_gid)
+                log("installed %s -> %s" % (dst_name, dst))
+            except Exception as err:  # noqa: BLE001
+                log("install of %s failed: %r" % (dst_name, err))
+            break
+
+
+def apply_theme(user: str, uid: int) -> None:
+    rtd = "/run/user/%d" % uid if uid else None
+    if shutil.which("plasma-apply-desktoptheme"):
+        env = dict(os.environ)
+        if rtd:
+            env["XDG_RUNTIME_DIR"] = rtd
+        try:
+            proc = subprocess.run(
+                ["runuser", "-u", user, "--", "env",
+                 "XDG_RUNTIME_DIR=" + rtd, "plasma-apply-desktoptheme", THEME_NAME]
+                if os.geteuid() == 0 and uid else
+                ["plasma-apply-desktoptheme", THEME_NAME],
+                capture_output=True, text=True, timeout=60, env=env)
+            if proc.returncode == 0:
+                log("theme %s applied via plasma-apply-desktoptheme" % THEME_NAME)
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    helper = shutil.which("kwriteconfig6") or shutil.which("kwriteconfig5")
+    if helper:
+        proc = as_user([helper, "--file", "plasmarc", "--group", "Theme",
+                        "--key", "name", THEME_NAME], uid)
+        log("theme set in plasmarc (exit %s)" % proc.returncode)
+    else:
+        log("no kwriteconfig found; theme left as-is")
+
+
+def wire_panel_applet(home: str) -> None:
+    """Add the applet to the existing bottom panel; never touch anything else."""
+    cfg = Path(home) / ".config" / "plasma-org.kde.plasma.desktop-appletsrc"
+    if not cfg.is_file():
+        log("no appletsrc yet; the applet joins on the next Desktop Mode login")
+        return
+    text = cfg.read_text(errors="replace")
+    if PLASMOID_NAME in text:
+        log("applet already on the panel; nothing to do")
+        return
+
+    # Walk the file: find the stock panel containment (plugin=org.kde.panel)
+    # and prefer the bottom one; collect every applet id in use.
+    section = None
+    in_applets = False
+    panels: dict[str, dict] = {}
+    used_ids: set[int] = set()
+    current: dict | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            m = re.match(r"^\[Containments\]\[(\d+)\]$", line)
+            if m:
+                section = m.group(1)
+                in_applets = False
+                current = panels.setdefault(section, {"applets": set()})
+                continue
+            m = re.match(r"^\[Containments\]\[(\d+)\]\[Applets\]\[(\d+)\]", line)
+            if m:
+                in_applets = True
+                used_ids.add(int(m.group(2)))
+                if current is not None and m.group(1) == section:
+                    current["applets"].add(m.group(2))
+                continue
+            if section and line.startswith("[Containments]"):
+                in_applets = line.startswith(
+                    "[Containments][%s][Applets]" % section)
+                continue
+            in_applets = False
+            continue
+        if line.startswith("plugin=") and section and not in_applets:
+            value = line.split("=", 1)[1].strip()
+            if value == "org.kde.panel":
+                current["panel"] = True
+            elif value == PLASMOID_NAME:
+                log("applet already on the panel; nothing to do")
+                return
+        elif line.startswith("location=") and section and not in_applets:
+            current["location"] = line.split("=", 1)[1].strip()
+
+    panel_ids = [cid for cid, info in panels.items() if info.get("panel")]
+    if not panel_ids:
+        log("no stock Plasma panel found in appletsrc; nothing was changed")
+        return
+    bottom = [cid for cid in panel_ids if panels[cid].get("location") == "4"]
+    target = (bottom or panel_ids)[0]
+    next_id = (max(used_ids) + 1) if used_ids else 1
+    block = ("\n[Containments][%s][Applets][%d]\n"
+             "plugin=%s\n\n" % (target, next_id, PLASMOID_NAME))
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = cfg.with_name(cfg.name + ".bunny-native-" + stamp)
+    shutil.copy2(cfg, backup)
+    with open(cfg, "a", encoding="utf-8") as fh:
+        fh.write(block)
+    log("applet %s added to panel containment %s (backup: %s)"
+        % (next_id, target, backup.name))
+
+
+def clear_kwin_rules(home: str) -> None:
+    """Remove the browser-era window rules for the dock and popup."""
+    rules = Path(home) / ".config" / "kwinrulesrc"
+    if not rules.is_file():
+        return
+    text = rules.read_text(errors="replace")
+    stale = ("Bunny taskbar dock", "Bunny popup")
+    blocks = re.split(r"(?m)(?=^\[)", text)
+    kept = [b for b in blocks
+            if not any(('Description=%s' % s) in b for s in stale)]
+    if len(kept) != len(blocks):
+        rules.write_text("".join(kept))
+        log("cleared %d browser-era window rule(s)" % (len(blocks) - len(kept)))
+
+
+def stop_browser_leftovers(user: str, uid: int) -> None:
+    """The old chromium dock/popup windows must not outlive the rebuild."""
+    for pattern in ("bunny-taskbar-profile", "bunny-popup-profile"):
+        if os.geteuid() == 0 and uid:
+            subprocess.run(["pkill", "-u", user, "-f", pattern],
+                           capture_output=True)
+        else:
+            subprocess.run(["pkill", "-f", pattern], capture_output=True)
+
+
+def restart_plasmashell(user: str, uid: int) -> None:
+    if os.geteuid() == 0 and uid:
+        proc = subprocess.run(
+            ["runuser", "-u", user, "--", "env",
+             "XDG_RUNTIME_DIR=/run/user/%d" % uid,
+             "systemctl", "--user", "restart", "plasma-plasmashell.service"],
+            capture_output=True, text=True, timeout=60)
+    else:
+        proc = subprocess.run(
+            ["systemctl", "--user", "restart", "plasma-plasmashell.service"],
+            capture_output=True, text=True, timeout=60)
+    if proc.returncode == 0:
+        log("plasmashell restarted; Bun Bun is on the real panel now")
+    else:
+        log("plasmashell restart failed: %s" % (proc.stderr or "").strip()[:200])
+
+
+def main() -> int:
+    global cmd_user
+    user, home, is_root = resolve_user()
+    if not user or not home:
+        log("no desktop user found; nothing to do")
+        return 0
+    cmd_user = user
+    uid = find_desktop_uid(user)
+    log("wiring the native taskbar for %s (%s)" % (user, home))
+    stage_user_packages(home)
+    apply_theme(user, uid)
+    wire_panel_applet(home)
+    clear_kwin_rules(home)
+    stop_browser_leftovers(user, uid)
+    restart_plasmashell(user, uid)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

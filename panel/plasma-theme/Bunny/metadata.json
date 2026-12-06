@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Theme",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "ava@bunnyos.local",
+                "Name": "Bunny OS"
+            }
+        ],
+        "Description": "The Bunny OS panel skin: soft pink, rounded, bunny-cute v2.2. Skins the stock Plasma panel; it is never hidden.",
+        "Id": "Bunny",
+        "License": "MIT",
+        "Name": "Bunny",
+        "ServiceTypes": [
+            "Plasma/Theme"
+        ],
+        "Version": "1.0"
+    }
+}

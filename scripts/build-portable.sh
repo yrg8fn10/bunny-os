@@ -53,7 +53,7 @@ safe_rmrf "${STAGE}"
 mkdir -p "${STAGE}/bin" "${STAGE}/ui" "${STAGE}/docs"
 
 # --- binaries ----------------------------------------------------------------
-for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore; do
+for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native; do
   src="${ROOT}/system/bin/${tool}"
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"
@@ -171,6 +171,19 @@ cp -a "${ROOT}/assets/cursors/BunnyCursor/." "${STAGE}/cursors/"
 mkdir -p "${STAGE}/decky-theme"
 [[ -d "${ROOT}/packaging/bazzite/decky-theme/bunny-cute" ]] || die "missing ${ROOT}/packaging/bazzite/decky-theme/bunny-cute"
 cp -a "${ROOT}/packaging/bazzite/decky-theme/bunny-cute" "${STAGE}/decky-theme/bunny-cute"
+
+# --- the native Plasma panel (plasmoid + desktop theme) --------------------------
+#  Ava's rule: the Bunny taskbar is a REAL native taskbar - the QML applet
+#  org.bunny.taskbar rides the stock Plasma panel and the Bunny theme skins
+#  it. Zero browser. The updater stages both under /opt/bunbun so
+#  bunny-taskbar-native can drop them into the user's plasma data dirs.
+mkdir -p "${STAGE}/plasmoid" "${STAGE}/plasma-theme"
+[[ -d "${ROOT}/panel/plasmoid/org.bunny.taskbar" ]] || die "missing ${ROOT}/panel/plasmoid/org.bunny.taskbar"
+cp -a "${ROOT}/panel/plasmoid/." "${STAGE}/plasmoid/"
+[[ -d "${ROOT}/panel/plasma-theme/Bunny" ]] || die "missing ${ROOT}/panel/plasma-theme/Bunny"
+cp -a "${ROOT}/panel/plasma-theme/." "${STAGE}/plasma-theme/"
+[[ -f "${STAGE}/plasmoid/org.bunny.taskbar/metadata.json" ]] || die "plasmoid metadata missing"
+[[ -f "${STAGE}/plasma-theme/Bunny/colors" ]] || die "plasma theme missing"
 
 # --- the neural voice (Piper, bundled so Bun Bun sounds human out of the box) ---
 #  Pinned upstream URLs + sha256: the model ships as bunny-default.onnx, the key
