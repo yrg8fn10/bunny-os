@@ -20,6 +20,9 @@ from pathlib import Path
 
 THEME_NAME = "BunnyCursor"
 CANDIDATE_SRCS = (
+    # The payload stages the theme flat under share/cursors (index.theme at
+    # the root), so accept that root directly first.
+    Path("/opt/bunbun/share/cursors"),
     Path("/opt/bunbun/share/cursors/BunnyCursor"),
     Path("/usr/share/icons/BunnyCursor"),
     Path("/opt/bunny/share/cursors/BunnyCursor"),

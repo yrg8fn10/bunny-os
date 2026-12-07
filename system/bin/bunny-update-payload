@@ -379,10 +379,11 @@ def verify_deliverables(args):
     ok = check("avatar", os.path.isfile(avatar) and os.path.getsize(avatar) > 10000,
                avatar if os.path.isfile(avatar) else "bunbun-avatar.png missing") and ok
 
-    cursor_theme = os.path.join(args.opt_dir, "share", "cursors", "BunnyCursor",
-                                "index.theme")
-    cursor_ptr = os.path.join(args.opt_dir, "share", "cursors", "BunnyCursor",
-                              "cursors", "left_ptr")
+    # The payload stages the theme FLAT: share/cursors/{index.theme,cursors/}.
+    # (build-portable.sh copies assets/cursors/BunnyCursor/. into the stage.)
+    cursor_theme = os.path.join(args.opt_dir, "share", "cursors", "index.theme")
+    cursor_ptr = os.path.join(args.opt_dir, "share", "cursors", "cursors",
+                              "left_ptr")
     ok = check("cursor", os.path.isfile(cursor_theme) and os.path.isfile(cursor_ptr),
                "theme %s, left_ptr %s" % (
                    "ok" if os.path.isfile(cursor_theme) else "missing",
@@ -698,7 +699,7 @@ def restart_services():
 
 
 
-def install_extras(top):
+def install_extras(top, args=None):
     """Best-effort delivery of the wallpapers and the Game Mode theme.
 
     Bazzite keeps /usr read-only, so every system copy is best-effort and the
@@ -740,7 +741,7 @@ def install_extras(top):
         nsrc = os.path.join(top, name)
         if os.path.isdir(nsrc):
             try:
-                ndst = os.path.join(args_opt_dir, sub)
+                ndst = os.path.join(args.opt_dir if args else "/opt/bunbun", sub)
                 os.makedirs(ndst, exist_ok=True)
                 for entry in sorted(os.listdir(nsrc)):
                     src_item = os.path.join(nsrc, entry)
@@ -1267,7 +1268,7 @@ def main():
         except Exception as e:
             log("ears install skipped: %r" % e)
 
-    install_extras(top)
+    install_extras(top, args)
 
     # Desktop wiring: the taskbar autostart and friends. install.sh only ran
     # once, when this machine was first installed, so anything wired after
