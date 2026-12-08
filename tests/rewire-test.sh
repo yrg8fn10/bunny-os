@@ -11,11 +11,16 @@ echo 'print(1)' > "$tmp/lib/bunhud/bunhud.py"
 
 DESTDIR="$tmp/root" BIN="$tmp/bin/taskbar" LIB="$tmp/lib" APPS="$tmp/apps" \
   bash system/bin/bunny-rewire >"$tmp/out.log" 2>&1
-grep -q "bunny-taskbar.desktop" "$tmp/out.log" \
-  && [[ -f "$tmp/root/etc/xdg/autostart/bunny-taskbar.desktop" ]] \
-  && grep -q "Exec=$tmp/bin/taskbar/bunny-taskbar" "$tmp/root/etc/xdg/autostart/bunny-taskbar.desktop" \
-  && t ok "rewire writes the taskbar autostart under DESTDIR" \
-  || t no "rewire DESTDIR wiring"
+# pre33+ contract: the autostart entry is retired; the systemd user unit
+# owns the dock now (systemctl restarts it when it crashes).
+grep -q "bunny-taskbar.desktop retired" "$tmp/out.log" \
+  && [[ ! -f "$tmp/root/etc/xdg/autostart/bunny-taskbar.desktop" ]] \
+  && t ok "rewire retires the old taskbar autostart entry" \
+  || t no "rewire autostart retirement"
+[[ -f "$tmp/root/usr/local/lib/systemd/user/bunny-taskbar.service" ]] \
+  && grep -q "bunny-taskbar" "$tmp/root/usr/local/lib/systemd/user/bunny-taskbar.service" \
+  && t ok "rewire installs the taskbar user unit under DESTDIR" \
+  || t no "taskbar user unit wiring"
 [[ -f "$tmp/root/etc/xdg/autostart/bunny-os-setup.desktop" ]] \
   && t ok "rewire wires the setup wizard while setup is pending" \
   || t no "setup wizard wiring"

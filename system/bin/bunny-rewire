@@ -30,19 +30,11 @@ put() {
   chmod 0644 "$1" 2>/dev/null || true
 }
 
-# The desktop dock: starts with Desktop Mode, Game Mode untouched.
-put "${DESTDIR}${AUTOSTART_DIR}/bunny-taskbar.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Bunny taskbar
-Comment=The Bun Bun desktop dock: Mac-like, cute, bunny-pink
-Exec=${BIN}/bunny-taskbar
-Terminal=false
-Categories=Utility;
-Keywords=taskbar;dock;bunny;
-X-KDE-autostart-phase=desktop
-EOF
-info "autostart: bunny-taskbar.desktop"
+# The desktop dock runs as a user service now, not an autostart file:
+# systemd restarts it when it crashes, and one launcher means no port
+# fights. Older builds left an autostart entry behind; retire it.
+rm -f "${DESTDIR}${AUTOSTART_DIR}/bunny-taskbar.desktop" 2>/dev/null || true
+info "autostart: bunny-taskbar.desktop retired (the service unit owns the dock now)"
 
 # The desktop look: wallpaper + accent colour. On an ISO install bunny-session
 # applies it after Plasma starts; an upgraded Deck never runs that script, so
@@ -127,6 +119,41 @@ else
   warn "bunhud not found; Bun Bun will not appear on screen until the next payload"
 fi
 
+# The dock API runs as a proper user service: Restart=on-failure means a
+# crash bounces back instead of leaving Bun Bun dark until the next login.
+mkdir -p "${DESTDIR}${PREFIX}/lib/systemd/user" 2>/dev/null || true
+put "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-taskbar.service" <<EOF
+[Unit]
+Description=Bun Bun - desktop dock API (headless, loopback only)
+PartOf=graphical-session.target
+After=graphical-session.target bunny-bunbun.service
+
+[Service]
+Type=simple
+ExecStart=${BIN}/bunny-taskbar
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=5s
+
+[Install]
+WantedBy=default.target
+EOF
+chmod 0644 "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-taskbar.service" 2>/dev/null || true
+info "unit: bunny-taskbar.service (${BIN}/bunny-taskbar)"
+if [[ -z "${DESTDIR}" ]]; then
+  if systemctl --global enable bunny-taskbar.service 2>/dev/null; then
+    info "taskbar : enabled for every future login"
+  else
+    mkdir -p /etc/systemd/user/default.target.wants 2>/dev/null || true
+    ln -sfn "${PREFIX}/lib/systemd/user/bunny-taskbar.service" \
+      /etc/systemd/user/default.target.wants/bunny-taskbar.service 2>/dev/null || true
+    info "taskbar : enabled via the wants symlink"
+  fi
+else
+  info "[destdir] taskbar unit installed, systemctl not run"
+fi
+
 # Live session: bring the dock up now, not just on the next login. Skipped in
 # DESTDIR staging mode, and never touched while Game Mode (gamescope) is live.
 if [[ -z "${DESTDIR}" && -x "${BIN}/bunny-taskbar" ]]; then
@@ -138,18 +165,28 @@ if [[ -z "${DESTDIR}" && -x "${BIN}/bunny-taskbar" ]]; then
       info "Game Mode live for ${user}; the dock waits for Desktop Mode"
       continue
     fi
-    if runuser -u "$user" -- env "XDG_RUNTIME_DIR=${rtd}" sh -c \
-        "setsid '\${BIN}/bunny-taskbar' >/dev/null 2>&1 &" >/dev/null 2>&1; then
-      info "dock launched live for ${user}"
+    if runuser -u "$user" -- env "XDG_RUNTIME_DIR=${rtd}" \
+        systemctl --user daemon-reload >/dev/null 2>&1 \
+      && runuser -u "$user" -- env "XDG_RUNTIME_DIR=${rtd}" \
+         systemctl --user restart bunny-taskbar.service >/dev/null 2>&1; then
+      info "dock service restarted live for ${user} (popup live)"
+    else
+      warn "dock service restart failed for ${user}; it starts at next login"
     fi
     # Ava's rule (Dec 5 2026): the visible dock is the NATIVE QML applet on
     # the stock Plasma panel (skinned, never hidden). Wire it per user.
     if [[ -x "${BIN}/bunny-taskbar-native" ]]; then
-      if runuser -u "$user" -- env "XDG_RUNTIME_DIR=${rtd}" \
-          "${BIN}/bunny-taskbar-native" >/dev/null 2>&1; then
-        info "native panel wired for ${user}"
+      # pre34: the installer now runs as root (it resolves the desktop user
+      # itself and hands every package back to the user), and its log is
+      # KEPT: discarding its output is how the plasmoid outage of Dec 8
+      # stayed invisible until plasmashell could not load the applet.
+      state="${BUNNY_STATE_DIR:-/var/lib/bunny/os}"
+      mkdir -p "${state}" 2>/dev/null || state="${HOME}/.local/state/bunny"
+      if env "XDG_RUNTIME_DIR=${rtd}" "${BIN}/bunny-taskbar-native" \
+          >>"${state}/native-panel.log" 2>&1; then
+        info "native panel wired for ${user} (details: native-panel.log)"
       else
-        warn "native panel wiring skipped for ${user}; it retries at next login"
+        warn "native panel wiring failed for ${user}; see native-panel.log"
       fi
     else
       info "live launch skipped for ${user}; the dock starts on next Desktop Mode login"

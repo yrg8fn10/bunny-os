@@ -41,7 +41,23 @@ APPLET_SUB = re.compile(r"^\[Containments\]\[(\d+)\]\[Applets\]\[(\d+)\]", re.M)
 
 
 def log(msg: str) -> None:
-    print("bunny-taskbar-native: %s" % msg, flush=True)
+    line = "bunny-taskbar-native: %s" % msg
+    print(line, flush=True)
+    # Keep the log even when a caller throws our stdout away: a silent
+    # installer failure is how the plasmoid outage of Dec 8 happened.
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        try:
+            target = Path("/var/lib/bunny/os/native-panel.log")
+            if not target.parent.is_dir() or not os.access(target.parent, os.W_OK):
+                raise OSError("state dir not writable")
+        except OSError:
+            target = Path(os.path.expanduser("~")) / ".local/state/bunny/native-panel.log"
+            target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "a", encoding="utf-8") as fh:
+            fh.write("%s %s\n" % (stamp, line))
+    except Exception:
+        pass
 
 
 def resolve_user() -> tuple[str, str, bool]:
@@ -89,20 +105,21 @@ def find_desktop_uid(user: str) -> int:
 
 
 def stage_user_packages(home: str) -> None:
-    """Copy the plasmoid + theme into the user's plasma data dirs."""
-    for src_root, dst_sub in (("plasmoid", "plasma/plasmoids"),
-                              ("plasma-theme", "plasma/desktoptheme")):
-        for base, _ in SOURCES:
-            src = Path(base) / src_root
-            if not src.is_dir():
-                continue
-            if src_root == "plasmoid":
-                src = src / PLASMOID_NAME
-                dst_name = PLASMOID_NAME
-            else:
-                src = src / THEME_NAME
-                dst_name = THEME_NAME
-            dst = Path(home) / ".local/share" / dst_sub / dst_name
+    """Copy the plasmoid + theme into the user's plasma data dirs.
+
+    pre34 fix: the theme used to be looked up under the plasmoid source
+    root, so the Bunny theme never installed, and a half-finished copy
+    left plasmashell facing a package with no metadata. Each package now
+    pairs with its own source root, and every copy is verified on disk.
+    """
+    packages = (
+        ("plasmoid", PLASMOID_NAME, "plasma/plasmoids", "metadata.json"),
+        ("plasma-theme", THEME_NAME, "plasma/desktoptheme", "colors"),
+    )
+    for prefix, name, dst_sub, marker_name in packages:
+        dst = Path(home) / ".local/share" / dst_sub / name
+        for root in ("/opt/bunbun", "/opt/bunny"):
+            src = Path(root) / prefix / name
             if not src.is_dir():
                 continue
             try:
@@ -113,12 +130,30 @@ def stage_user_packages(home: str) -> None:
                 if os.geteuid() == 0:
                     import pwd
                     pw = pwd.getpwnam(cmd_user)
-                    for path in [dst, *dst.rglob("*")]:
+                    os.chown(dst, pw.pw_uid, pw.pw_gid)
+                    for path in dst.rglob("*"):
                         os.chown(path, pw.pw_uid, pw.pw_gid)
-                log("installed %s -> %s" % (dst_name, dst))
             except Exception as err:  # noqa: BLE001
-                log("install of %s failed: %r" % (dst_name, err))
+                log("install of %s from %s failed: %r" % (name, src, err))
+                continue
+            if (dst / marker_name).is_file():
+                log("installed and verified %s -> %s" % (name, dst))
+            else:
+                log("install of %s incomplete: %s missing at %s"
+                    % (name, marker_name, dst))
             break
+
+
+def keep_user_owner(path) -> None:
+    """A file rewritten as root must stay owned by the desktop user."""
+    if os.geteuid() != 0 or not cmd_user:
+        return
+    try:
+        import pwd
+        pw = pwd.getpwnam(cmd_user)
+        os.chown(path, pw.pw_uid, pw.pw_gid)
+    except Exception:
+        pass
 
 
 def apply_theme(user: str, uid: int) -> None:
@@ -210,6 +245,7 @@ def wire_panel_applet(home: str) -> None:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backup = cfg.with_name(cfg.name + ".bunny-native-" + stamp)
     shutil.copy2(cfg, backup)
+    keep_user_owner(backup)
     with open(cfg, "a", encoding="utf-8") as fh:
         fh.write(block)
     log("applet %s added to panel containment %s (backup: %s)"
@@ -228,6 +264,7 @@ def clear_kwin_rules(home: str) -> None:
             if not any(('Description=%s' % s) in b for s in stale)]
     if len(kept) != len(blocks):
         rules.write_text("".join(kept))
+        keep_user_owner(rules)
         log("cleared %d browser-era window rule(s)" % (len(blocks) - len(kept)))
 
 
