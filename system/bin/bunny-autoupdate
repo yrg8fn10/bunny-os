@@ -19,10 +19,10 @@
 # =============================================================================
 set -u
 
-SETTINGS="/etc/bunny/settings.json"
-LOGDIR="/var/lib/bunny/updates"
+SETTINGS="${BUNNY_SETTINGS:-/etc/bunny/settings.json}"
+LOGDIR="${BUNNY_UPDATE_STATE_DIR:-/var/lib/bunny/updates}"
 LOGFILE="${LOGDIR}/autoupdate.log"
-PAYLOAD="/usr/local/bin/bunny-update-payload"
+PAYLOAD="${BUNNY_UPDATE_PAYLOAD:-/usr/local/bin/bunny-update-payload}"
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
 
