@@ -488,6 +488,46 @@ else
   warn "backup payload missing; Bun Bun's personality and memory will not be backed up"
 fi
 
+# --- 3b-2. hands-free auto-apply (pre32) ----------------------------------------
+if [[ -f "${DESTDIR}${BIN}/bunny-autoupdate" ]]; then
+  step "Installing bunny-autoupdate.service + timer (hands-free auto-apply)"
+  put "${DESTDIR}${UNIT_DIR}/bunny-autoupdate.service" <<EOF
+[Unit]
+Description=Bun Bun hands-free auto-apply
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=${BIN}/bunny-autoupdate
+
+[Service]
+Type=oneshot
+ExecStart=${BIN}/bunny-autoupdate
+EOF
+  put "${DESTDIR}${UNIT_DIR}/bunny-autoupdate.timer" <<EOF
+[Unit]
+Description=Check the Bun Bun update channel hands-free
+
+[Timer]
+OnBootSec=25min
+OnUnitActiveSec=6h
+AccuracySec=1min
+Unit=bunny-autoupdate.service
+
+[Install]
+WantedBy=timers.target
+EOF
+  chmod 0644 "${DESTDIR}${UNIT_DIR}/bunny-autoupdate.service" "${DESTDIR}${UNIT_DIR}/bunny-autoupdate.timer" 2>/dev/null || true
+  if [[ -n "${DESTDIR}" ]]; then
+    # Image build: enable only; there is no PID 1 to run it yet.
+    run systemctl enable bunny-autoupdate.timer
+  elif [[ -z "${DESTDIR}" ]]; then
+    run systemctl daemon-reload
+    run systemctl enable --now bunny-autoupdate.timer
+  else
+    info "[destdir] auto-apply units installed, systemctl not run"
+  fi
+  info "updates  : hands-free auto-apply ON (toggle in Settings > Updates)"
+fi
+
 # --- 3c. the Bun Bun agent user service -----------------------------------------
 if [[ -f "${DESTDIR}${AGENT_DIR}/bunbun/service.py" ]]; then
   step "Installing bunny-bunbun.service (starts at every login)"

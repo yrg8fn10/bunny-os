@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  bunny-autoupdate - hands-free auto-apply for the Bun Bun update channel.
+#
+#  Driven by bunny-autoupdate.timer (system). Each run:
+#    1. reads /etc/bunny/settings.json updates.auto_apply (default ON)
+#    2. runs bunny-update-payload --check
+#    3. if an update is available, applies it (bunny-update-payload --yes)
+#
+#  Rules this keeps, on purpose:
+#    - zero console commands for Ava: the timer does the whole dance
+#    - user files, saves and mods stay intact (the payload only ever writes
+#      /opt/bunbun, /etc/bunny, /usr/local/{bin,lib,share})
+#    - no forced reboots: the payload restarts Bun Bun live; the machine
+#      itself is NEVER rebooted by this script
+#    - auto-apply is ON by default; the opt-out is one toggle in her settings
+#      (updates.auto_apply: false) and the check-only path still logs what
+#      it would have applied
+# =============================================================================
+set -u
+
+SETTINGS="/etc/bunny/settings.json"
+LOGDIR="/var/lib/bunny/updates"
+LOGFILE="${LOGDIR}/autoupdate.log"
+PAYLOAD="/usr/local/bin/bunny-update-payload"
+DRY_RUN=0
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+
+log() { printf '[bunny-autoupdate] %s\n' "$*" | tee -a "$LOGFILE" 2>/dev/null || printf '[bunny-autoupdate] %s\n' "$*"; }
+
+mkdir -p "$LOGDIR" 2>/dev/null || true
+log "--- run start $(date '+%Y-%m-%d %H:%M:%S %Z') ---"
+
+[[ -x "$PAYLOAD" ]] || { log "FATAL: $PAYLOAD missing"; exit 1; }
+
+auto_apply="$(python3 - "$SETTINGS" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        data = json.load(f)
+    print("1" if (data.get("updates", {}) or {}).get("auto_apply", True) else "0")
+except FileNotFoundError:
+    print("1")  # no settings file yet: default stays ON
+except Exception as e:
+    print("1")  # unreadable settings must never silently turn updates off
+    sys.stderr.write("[bunny-autoupdate] settings unreadable: %r\n" % e)
+PY
+)"
+
+if [[ "$auto_apply" != "1" ]]; then
+    log "auto-apply is off (updates.auto_apply false); running check-only"
+    "$PAYLOAD" --check >> "$LOGFILE" 2>&1 || true
+    log "--- run end (check-only) ---"
+    exit 0
+fi
+
+if (( DRY_RUN )); then
+    log "dry-run: would run '$PAYLOAD --yes' if a newer version is on the channel"
+    "$PAYLOAD" --check >> "$LOGFILE" 2>&1 || true
+    log "--- run end (dry-run) ---"
+    exit 0
+fi
+
+# Serialize: never two applies at once (a missed timer + a manual run).
+LOCK="${LOGDIR}/autoupdate.lock"
+exec 9>"$LOCK"
+if ! flock -n 9; then
+    log "another auto-apply is already running; standing down"
+    exit 0
+fi
+
+"$PAYLOAD" --yes >> "$LOGFILE" 2>&1
+rc=$?
+log "payload apply exit: $rc"
+log "--- run end ---"
+exit $rc

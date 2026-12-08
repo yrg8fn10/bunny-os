@@ -1408,6 +1408,37 @@ def main():
         except Exception as e:
             log("boot self-test install skipped: %r" % e)
 
+    # Hands-free auto-apply (pre32): the timer runs bunny-autoupdate, which
+    # applies channel updates with zero console commands. Wired here so an
+    # upgraded machine gets it from the payload, not just a fresh install.sh.
+    au_src = os.path.join(top, "bin", "bunny-autoupdate")
+    if os.path.isfile(au_src):
+        try:
+            if args.staging:
+                raise RuntimeError("staging run: no systemd changes")
+            os.makedirs(args.bin_dir, exist_ok=True)
+            au_dst = os.path.join(args.bin_dir, "bunny-autoupdate")
+            shutil.copy2(au_src, au_dst)
+            os.chmod(au_dst, 0o755)
+            with open("/etc/systemd/system/bunny-autoupdate.service", "w") as f:
+                f.write("[Unit]\nDescription=Bun Bun hands-free auto-apply\n"
+                        "Wants=network-online.target\nAfter=network-online.target\n"
+                        "ConditionPathExists=%s/bunny-autoupdate\n\n"
+                        "[Service]\nType=oneshot\nExecStart=%s/bunny-autoupdate\n"
+                        % (args.bin_dir, args.bin_dir))
+            with open("/etc/systemd/system/bunny-autoupdate.timer", "w") as f:
+                f.write("[Unit]\nDescription=Check the Bun Bun update channel hands-free\n\n"
+                        "[Timer]\nOnBootSec=25min\nOnUnitActiveSec=6h\n"
+                        "AccuracySec=1min\nUnit=bunny-autoupdate.service\n\n"
+                        "[Install]\nWantedBy=timers.target\n")
+            subprocess.run(["systemctl", "daemon-reload"], capture_output=True)
+            subprocess.run(["systemctl", "enable", "bunny-autoupdate.timer"],
+                           capture_output=True)
+            log("hands-free auto-apply installed (timer every 6 h after boot; "
+                "toggle in Settings > Updates)")
+        except Exception as e:
+            log("auto-apply install skipped: %r" % e)
+
     # bunhud runtime wheels land next to the code, importable from /opt.
     if not args.no_pylibs:
         bunhud_dir = os.path.join(args.opt_dir, "tools", "bunhud")

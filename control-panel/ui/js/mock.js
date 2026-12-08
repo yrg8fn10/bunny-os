@@ -81,6 +81,7 @@ const RULES = {
   'ai.kid_safe': { bool: true },
   'updates.channel': { enum: ['stable', 'beta', 'dev'] },
   'updates.auto_check': { bool: true },
+  'updates.auto_apply': { bool: true },
   'privacy.local_only': { bool: true },
   'privacy.telemetry': { bool: true },
 };

@@ -60,6 +60,9 @@ export function render(root, ctx) {
           ${row('Check automatically',
             'A daily timer runs <code>bunny-update --check</code>. Updates are staged, never forced.',
             toggle('updates.auto_check', s('updates.auto_check', true), { label: 'Auto check' }))}
+          ${row('Apply updates automatically',
+            'When a new version is on the channel, Bun Bun fetches and applies it herself: no console commands, your saves and mods stay intact, and she never reboots the Deck without asking. Turn off to go back to the one-click flow.',
+            toggle('updates.auto_apply', s('updates.auto_apply', true), { label: 'Auto apply' }))}
           ${row('Update now',
             'Reads the channel above. An OSTree deployment keeps the previous image for rollback; a plain Btrfs/pacman install updates in place.',
             `<div class="inline">
