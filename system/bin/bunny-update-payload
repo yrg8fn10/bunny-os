@@ -803,6 +803,21 @@ TimeoutStopSec=5s
 WantedBy=default.target
 """
 
+DOCK_UNIT = """[Unit]
+Description=Bun Bun - external display keeper (USB hub and dock)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%(bin)s/bunny-dock-display
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target
+"""
+
 SELTEST_UNIT = """[Unit]
 Description=Bunny OS boot self-test (Game Mode theme, taskbar, overlay, Serena voice)
 After=multi-user.target
@@ -1441,6 +1456,33 @@ def main():
                     deck.pw_name, tail[-1] if tail else ("rc=%d" % proc.returncode)))
         except Exception as e:
             log("taskbar restart skipped: %r" % e)
+
+        # External display keeper: the hub/dock half of HDMI. Runs in the
+        # desktop session, keeps connected-but-disabled external outputs
+        # enabled, and logs what the kernel reports per connector.
+        try:
+            os.makedirs("/etc/systemd/user", exist_ok=True)
+            with open("/etc/systemd/user/bunny-dock-display.service", "w") as f:
+                f.write(DOCK_UNIT % {"bin": args.bin_dir})
+            subprocess.run(["systemctl", "--global", "enable",
+                            "bunny-dock-display.service"],
+                           capture_output=True, timeout=30)
+            subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                            "XDG_RUNTIME_DIR=" + rtd, "systemctl", "--user",
+                            "daemon-reload"], capture_output=True, timeout=30)
+            proc = subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                                   "XDG_RUNTIME_DIR=" + rtd, "systemctl",
+                                   "--user", "restart",
+                                   "bunny-dock-display.service"],
+                                  capture_output=True, text=True, timeout=60)
+            if proc.returncode == 0:
+                log("dock-display keeper restarted for %s" % deck.pw_name)
+            else:
+                tail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
+                log("dock-display restart failed for %s: %s" % (
+                    deck.pw_name, tail[-1] if tail else ("rc=%d" % proc.returncode)))
+        except Exception as e:
+            log("dock-display wiring skipped: %r" % e)
 
     # Boot self-test: ships in the payload, lands next to the other helpers,
     # and runs once at every boot so a missing theme or overlay is caught.

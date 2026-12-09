@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  bunny-dock-display — keep external displays working on a USB hub or dock.
+#
+#  The Deck sends video out its USB-C as a DisplayPort signal (DP alt mode).
+#  A hub or dock that passes DP alt mode lights an HDMI monitor; a data-only
+#  hub cannot, and no OS code can fix that. This helper does the OS half:
+#
+#    * reports, per connector, whether the Deck actually sees a display
+#      (bunny-dock-display --check): the split between "the hub cannot carry
+#      video" and "a display is connected but stayed dark" lives here.
+#    * in Desktop Mode it enables any connected-but-disabled external output
+#      at its preferred mode, so docking just works.
+#    * Gaming Mode asks it for a connector name (bunny-dock-display
+#      --connector) to hand to gamescope, so Game Mode lands on the monitor.
+#
+#  The internal panel (eDP-*) is never touched, and only fixed commands run:
+#  no user input is ever executed.
+# =============================================================================
+set -u
+
+POLL_INTERVAL=3
+
+log() { printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*"; }
+
+# Map every connector: "NAME status" (DRM name, e.g. DP-1 HDMI-A-1).
+connector_map() {
+  local dir name status
+  for dir in /sys/class/drm/card[0-9]*-*; do
+    [[ -d "$dir" && -r "$dir/status" ]] || continue
+    name="${dir##*/}"; name="${name#*-}"
+    case "$name" in *eDP*|*Writeback*|*s-Fi*) continue ;; esac
+    status="$(<"$dir/status")"
+    [[ -n "$status" ]] || status=unknown
+    printf '%s %s\n' "$name" "$status"
+  done
+}
+
+# Names of external connectors that currently have a display attached.
+connected_external() {
+  connector_map | awk '$2 == "connected" { print $1 }'
+}
+
+# First connected external connector, for gamescope.
+if [[ "${1:-}" == "--connector" ]]; then
+  connected_external | head -n 1
+  exit 0
+fi
+
+# Human-readable look: every connector plus what the session sees.
+if [[ "${1:-}" == "--check" ]]; then
+  map="$(connector_map)"
+  if [[ -z "$map" ]]; then
+    echo "no external connectors found"
+  else
+    printf '%s\n' "$map"
+  fi
+  if command -v kscreen-doctor >/dev/null 2>&1; then
+    echo "--- session outputs ---"
+    kscreen-doctor -o 2>/dev/null || echo "kscreen-doctor unavailable outside a Plasma session"
+  fi
+  if ! grep -q ' connected' <<<"$map"; then
+    echo "note: no display detected on any external connector."
+    echo "      If a hub is attached, it likely does not pass DisplayPort (DP alt mode);"
+    echo "      try a USB-C-to-HDMI adapter straight into the Deck's USB-C port."
+  fi
+  exit 0
+fi
+
+# Unknown flag: show usage instead of falling into the keep-alive loop.
+if [[ $# -gt 0 ]]; then
+  echo "usage: bunny-dock-display [--check | --connector]"
+  exit 2
+fi
+
+# Desktop Mode: enable any connected-but-disabled external output. KWin then
+# picks its preferred mode; the internal panel is never touched.
+enable_outputs() {
+  command -v kscreen-doctor >/dev/null 2>&1 || return 0
+  [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] || return 0
+  local line out
+  while IFS= read -r line; do
+    [[ "$line" =~ connected.*disabled ]] || continue
+    out="$(printf '%s' "$line" | sed -n 's/^Output: [0-9][0-9]* \([^ ]*\) .*/\1/p')"
+    [[ -n "$out" ]] || continue
+    case "$out" in *eDP*) continue ;; esac
+    log "enabling external output $out"
+    if kscreen-doctor "output.$out.enable" >>"/dev/null" 2>&1; then
+      log "external output $out enabled"
+    else
+      log "external output $out enable failed"
+    fi
+  done < <(kscreen-doctor -o 2>/dev/null)
+  return 0
+}
+
+prev=""
+while :; do
+  map="$(connector_map | sort)"
+  if [[ "$map" != "$prev" ]]; then
+    log "connectors: $(printf '%s' "$map" | tr '\n' '; ')"
+    if ! grep -q ' connected' <<<"$map"; then
+      log "no external display detected; a data-only hub cannot carry video (DP alt mode required)"
+    fi
+    prev="$map"
+  fi
+  enable_outputs
+  sleep "$POLL_INTERVAL"
+done

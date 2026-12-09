@@ -174,6 +174,18 @@ start_gaming() {
   # shellcheck disable=SC2086
   read -r -a GS_ARGS <<< "${BUNNY_GAMESCOPE_ARGS:--W 1920 -H 1080 -r 60}"
 
+  # Docked (hub or dock passing DisplayPort): Game Mode lands on the external
+  # monitor instead of the Deck's own panel. The helper reads the kernel's
+  # connector states, so it works whether or not a Plasma session is up; if
+  # gamescope rejects the flag, the minimal-args retry below keeps us alive.
+  if command -v bunny-dock-display >/dev/null 2>&1; then
+    ext="$(bunny-dock-display --connector 2>/dev/null || true)"
+    if [[ -n "$ext" ]]; then
+      GS_ARGS+=("--prefer-output" "$ext")
+      log "docked: gamescope prefers output $ext"
+    fi
+  fi
+
   # --force-grab-cursor needs /dev/uinput; without it gamescope aborts.
   if [[ ! -e /dev/uinput ]]; then
     local -a filtered=()

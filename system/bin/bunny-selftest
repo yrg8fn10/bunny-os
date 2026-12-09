@@ -96,6 +96,27 @@ else
   row overlay FAIL "Bun Bun overlay unit missing"
 fi
 
+display_bin=""
+for cand in /usr/local/bin/bunny-dock-display /usr/bin/bunny-dock-display; do
+  [[ -x "$cand" ]] && { display_bin="$cand"; break; }
+done
+display_unit=""
+for cand in /usr/local/lib/systemd/user/bunny-dock-display.service \
+            /etc/systemd/user/bunny-dock-display.service \
+            /usr/lib/systemd/user/bunny-dock-display.service; do
+  [[ -f "$cand" ]] && { display_unit="$cand"; break; }
+done
+if [[ -n "$display_bin" && -n "$display_unit" ]]; then
+  ext="$(bunny-dock-display --connector 2>/dev/null || true)"
+  if [[ -n "$ext" ]]; then
+    row display PASS "external display detected on $ext; hub and dock support live"
+  else
+    row display WARN "no external display detected (dock idle, or the hub does not pass DisplayPort)"
+  fi
+else
+  row display WARN "bunny-dock-display not installed yet; the next update wires it"
+fi
+
 voice_onnx=""
 for cand in /usr/local/lib/bunny/voice/bunny-default.onnx "$OPT/voices/bunny-default.onnx" "$OPT/voice/bunny-default.onnx"; do
   [[ -s "$cand" ]] && { voice_onnx="$cand"; break; }

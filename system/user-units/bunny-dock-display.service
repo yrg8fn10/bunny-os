@@ -1,0 +1,13 @@
+[Unit]
+Description=Bun Bun - external display keeper (USB hub and dock)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/bunny-dock-display
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target
