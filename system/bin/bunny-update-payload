@@ -786,6 +786,23 @@ def install_extras(top, args=None):
 UPDATER_REVISION = 7
 SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
 
+TASKBAR_UNIT = """[Unit]
+Description=Bun Bun - desktop dock API (headless, loopback only)
+PartOf=graphical-session.target
+After=graphical-session.target bunny-bunbun.service
+
+[Service]
+Type=simple
+ExecStart=%(bin)s/bunny-taskbar
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=5s
+
+[Install]
+WantedBy=default.target
+"""
+
 SELTEST_UNIT = """[Unit]
 Description=Bunny OS boot self-test (Game Mode theme, taskbar, overlay, Serena voice)
 After=multi-user.target
@@ -1379,12 +1396,49 @@ def main():
                         log(line.strip())
             except Exception as e:
                 log("panel swap skipped: %r" % e)
+        # The dock runs as a real user service (Restart=on-failure); the old
+        # autostart file is retired so only one launcher exists, and any
+        # leftover stock-panel hide from the pre29 era is undone here: the
+        # stock panel stays live (Ava's call, Dec 5).
         try:
+            os.remove("/etc/xdg/autostart/bunny-taskbar.desktop")
+            log("old dock autostart retired (the service unit owns the dock now)")
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            log("dock autostart retirement skipped: %r" % e)
+        swap_marker = os.path.join(deck.pw_dir, ".local", "state", "bunny",
+                                   "panel-swap.done")
+        if os.path.isfile(swap_bin) and os.path.isfile(swap_marker) \
+                and os.environ.get("BUNNY_PANEL_SWAP") != "1":
+            try:
+                proc = subprocess.run([swap_bin, "--restore"], capture_output=True,
+                                      text=True, timeout=180)
+                for line in (proc.stdout or "").splitlines():
+                    if line.strip():
+                        log(line.strip())
+                log("old stock-panel hide restored for %s" % deck.pw_name)
+            except Exception as e:
+                log("panel restore skipped: %r" % e)
+        try:
+            os.makedirs("/etc/systemd/user", exist_ok=True)
+            with open("/etc/systemd/user/bunny-taskbar.service", "w") as f:
+                f.write(TASKBAR_UNIT % {"bin": args.bin_dir})
+            subprocess.run(["systemctl", "--global", "enable", "bunny-taskbar.service"],
+                           capture_output=True, timeout=30)
             subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
                             "XDG_RUNTIME_DIR=" + rtd, "systemctl", "--user",
-                            "restart", "bunny-taskbar.service"],
-                           capture_output=True, timeout=60)
-            log("taskbar restarted for %s (popup live)" % deck.pw_name)
+                            "daemon-reload"], capture_output=True, timeout=30)
+            proc = subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                                   "XDG_RUNTIME_DIR=" + rtd, "systemctl", "--user",
+                                   "restart", "bunny-taskbar.service"],
+                                  capture_output=True, text=True, timeout=60)
+            if proc.returncode == 0:
+                log("taskbar restarted for %s (popup live)" % deck.pw_name)
+            else:
+                tail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
+                log("taskbar restart failed for %s: %s" % (
+                    deck.pw_name, tail[-1] if tail else ("rc=%d" % proc.returncode)))
         except Exception as e:
             log("taskbar restart skipped: %r" % e)
 

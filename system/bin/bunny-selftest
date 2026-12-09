@@ -64,10 +64,22 @@ taskbar_bin=""
 for cand in /usr/local/bin/bunny-taskbar /usr/bin/bunny-taskbar; do
   [[ -x "$cand" ]] && { taskbar_bin="$cand"; break; }
 done
-if [[ -f /etc/xdg/autostart/bunny-taskbar.desktop && -n "$taskbar_bin" ]]; then
-  row taskbar PASS "taskbar autostart wired and the dock binary present ($taskbar_bin)"
+taskbar_unit=""
+for cand in /usr/local/lib/systemd/user/bunny-taskbar.service \
+            /etc/systemd/user/bunny-taskbar.service \
+            /usr/lib/systemd/user/bunny-taskbar.service; do
+  [[ -f "$cand" ]] && { taskbar_unit="$cand"; break; }
+done
+if [[ -n "$taskbar_unit" ]]; then
+  if [[ -e /etc/systemd/user/default.target.wants/bunny-taskbar.service ]]; then
+    row taskbar PASS "dock service unit installed and enabled ($taskbar_bin)"
+  else
+    row taskbar WARN "dock unit installed but not enabled; the next update wires it"
+  fi
+elif [[ -f /etc/xdg/autostart/bunny-taskbar.desktop && -n "$taskbar_bin" ]]; then
+  row taskbar WARN "dock still starts from the old autostart file; the next update moves it to a service unit"
 else
-  row taskbar FAIL "taskbar autostart or the dock binary is missing"
+  row taskbar FAIL "the dock service unit or the dock binary is missing"
 fi
 
 bunhud_unit=""
@@ -220,18 +232,24 @@ if [[ -f "${DECK_HOME:-/var/home/user}/.config/plasma-org.kde.plasma.desktop-app
     && grep -q "org.bunny.taskbar" "${DECK_HOME:-/var/home/user}/.config/plasma-org.kde.plasma.desktop-appletsrc" 2>/dev/null; then
   applet_wired=1
 fi
+staged_panel=0
+if [[ -f "$OPT/plasmoid/org.bunny.taskbar/contents/ui/main.qml" \
+      && -f "$OPT/plasma-theme/Bunny/colors" ]]; then staged_panel=1; fi
 if [[ -n "$plasmoid_qml" && -n "$theme_colors" ]]; then
   if (( applet_wired )); then
     row panel PASS "native panel applet + Bunny theme installed and wired to the stock panel"
   else
     row panel WARN "native applet + theme installed; the panel wiring runs at next login (bunny-taskbar-native)"
   fi
+elif (( staged_panel )); then
+  row panel WARN "plasmoid + theme staged in /opt/bunbun; the per-user install runs at next Desktop Mode login (bunny-taskbar-native)"
 else
   row panel FAIL "plasmoid qml: ${plasmoid_qml:-none}, theme: ${theme_colors:-none}"
 fi
 
 cursor_theme=""
-for cand in "$OPT/share/cursors/BunnyCursor/index.theme" "/opt/bunny/share/cursors/BunnyCursor/index.theme"; do
+for cand in "$OPT/share/cursors/BunnyCursor/index.theme" "/opt/bunny/share/cursors/BunnyCursor/index.theme" \
+            "$OPT/share/cursors/index.theme" "/opt/bunny/share/cursors/index.theme"; do
   [[ -f "$cand" ]] && { cursor_theme="$cand"; break; }
 done
 kcminputrc="${DECK_HOME:-/var/home/user}/.config/kcminputrc"

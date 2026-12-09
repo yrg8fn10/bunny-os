@@ -54,6 +54,42 @@ def make_payload(root, version, marker):
     os.makedirs(os.path.join(top, "agent", "bunbun"))
     os.makedirs(os.path.join(top, "agent", "bin"))
     os.makedirs(os.path.join(top, "bunhud", "assets"))
+    # The payload self-verifies every deliverable; the stub has to carry each
+    # one so the e2e verdict is about the updater, not about the stub.
+    for sub in ("bin", os.path.join("voice"), os.path.join("qwentts"),
+                os.path.join("stt"),
+                os.path.join("ui", "kidmode"),
+                os.path.join("ui", "taskbar", "popup"),
+                os.path.join("ui", "taskbar", "img"),
+                os.path.join("cursors", "cursors"),
+                os.path.join("share", "bunbun", "models"),
+                os.path.join("share", "bunbun", "stt")):
+        os.makedirs(os.path.join(top, sub), exist_ok=True)
+    def put(rel, body, exec_=False):
+        p = os.path.join(top, rel)
+        with open(p, "w") as f:
+            f.write(body)
+        if exec_:
+            os.chmod(p, 0o755)
+    for name in ("bunny-taskbar", "bunny-kidmode", "bunny-panel-swap",
+                 "bunny-cursor-install", "bunny-css-doctor",
+                 "bunbun-llama-cli", "whisper-cli"):
+        put(os.path.join("bin", name), "#!/bin/sh\necho %s\n" % name, exec_=True)
+    put(os.path.join("qwentts", "qwen-tts"), "#!/bin/sh\necho tts\n", exec_=True)
+    put(os.path.join("voice", "bunny-default.onnx"), "voice\n")
+    put(os.path.join("share", "bunbun", "models",
+                     "qwen-talker-0.6b-customvoice-Q4_K_M.gguf"), "talker\n")
+    put(os.path.join("share", "bunbun", "models",
+                     "qwen-tokenizer-12hz-Q4_K_M.gguf"), "codec\n")
+    put(os.path.join("share", "bunbun", "models",
+                     "qwen2.5-0.5b-instruct-q4_k_m.gguf"), "brain\n")
+    put(os.path.join("stt", "ggml-tiny.en-q5_1.bin"), "ears\n")
+    put(os.path.join("ui", "kidmode", "index.html"), "<html></html>\n")
+    for f in ("index.html", "popup.css", "popup.js"):
+        put(os.path.join("ui", "taskbar", "popup", f), "/* %s */\n" % f)
+    put(os.path.join("ui", "taskbar", "img", "bunbun-avatar.png"), "x" * 20000)
+    put(os.path.join("cursors", "index.theme"), "[Icon Theme]\n")
+    put(os.path.join("cursors", "cursors", "left_ptr"), "ptr\n")
     with open(os.path.join(top, "VERSION"), "w") as f:
         f.write(version + "\n")
     with open(os.path.join(top, "build-manifest.json"), "w") as f:
@@ -92,12 +128,15 @@ class EndToEnd(unittest.TestCase):
         self.etc = os.path.join(self.root, "etc", "bunny")
         self.state = os.path.join(self.root, "var", "lib", "bunny", "updates")
         self.bin = os.path.join(self.root, "usr", "local", "bin")
+        self.lib = os.path.join(self.root, "usr", "local", "lib", "bunny")
+        self.share = os.path.join(self.root, "usr", "local", "share", "bunbun")
 
     def run_updater(self, extra=()):
         return subprocess.run(
             [sys.executable, UPDATER, "--url", "file://" + os.path.join(self.root, "MANIFEST.json"),
              "--opt-dir", self.opt, "--etc-dir", self.etc, "--state-dir", self.state,
-             "--bin-dir", self.bin, "--no-restart", "--no-pylibs", "--no-probe"] + list(extra),
+             "--bin-dir", self.bin, "--lib-dir", self.lib, "--share-dir", self.share,
+             "--no-restart", "--no-pylibs", "--no-probe"] + list(extra),
             capture_output=True, text=True)
 
     def test_full_update_then_noop_then_newer(self):
