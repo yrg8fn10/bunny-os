@@ -21,6 +21,7 @@ Plasma's own:
 
 Safe to run repeatedly (rewire calls it at every login and update apply).
 """
+import json
 import os
 import re
 import shutil
@@ -138,10 +139,69 @@ def stage_user_packages(home: str) -> None:
                 continue
             if (dst / marker_name).is_file():
                 log("installed and verified %s -> %s" % (name, dst))
+                if name == PLASMOID_NAME:
+                    adapt_plasmoid_for_plasma(dst, plasma_major())
             else:
                 log("install of %s incomplete: %s missing at %s"
                     % (name, marker_name, dst))
             break
+
+
+def plasma_major() -> int:
+    """The plasmashell major version on this system (6 on current Bazzite and
+    on the Arch ISO; 5 on older bases). 0 means undetected."""
+    for cmd, args in (("plasmashell", ["--version"]),
+                      ("/usr/bin/plasmashell", ["--version"])):
+        try:
+            proc = subprocess.run([cmd] + args, capture_output=True,
+                                  text=True, timeout=15)
+            match = re.search(r"(\d+)\.\d+", proc.stdout or "")
+            if match:
+                return int(match.group(1))
+        except Exception:  # noqa: BLE001
+            continue
+    if shutil.which("kpackagetool6"):
+        return 6
+    if shutil.which("kpackagetool5"):
+        return 5
+    return 0
+
+
+def adapt_plasmoid_for_plasma(dst: Path, major: int) -> None:
+    """Shape the installed plasmoid for the Plasma generation in place.
+
+    The repo ships the Plasma 5 form. On Plasma 6 two things change:
+    the org.kde.plasma.core QML module lost its version suffix, and the
+    declarativeappletscript script engine is gone (Plasma 6 loads
+    contents/ui/main.qml directly). Rewriting at install keeps one source
+    that works on both. Ownership is restored so plasmashell can still
+    rewrite its own copy.
+    """
+    dst = Path(dst)
+    if major >= 6:
+        qml = dst / "contents" / "ui" / "main.qml"
+        if qml.is_file():
+            text = qml.read_text(errors="replace")
+            text = text.replace(
+                "import org.kde.plasma.core 2.0 as PlasmaCore",
+                "import org.kde.plasma.core as PlasmaCore")
+            qml.write_text(text)
+            keep_user_owner(qml)
+        meta = dst / "metadata.json"
+        if meta.is_file():
+            try:
+                data = json.loads(meta.read_text(errors="replace"))
+            except Exception:  # noqa: BLE001
+                data = None
+            if isinstance(data, dict) and "X-Plasma-API" in data:
+                data.pop("X-Plasma-API", None)
+                meta.write_text(json.dumps(data, indent=4) + "\n")
+                keep_user_owner(meta)
+        log("plasmoid shaped for Plasma 6 (unversioned core import, no script-engine key)")
+    elif major == 5:
+        log("plasmoid kept in Plasma 5 form")
+    else:
+        log("plasmashell version undetected; plasmoid left in Plasma 5 form")
 
 
 def keep_user_owner(path) -> None:
