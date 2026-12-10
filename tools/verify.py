@@ -232,9 +232,13 @@ def check_desktop(rep: Report) -> None:
     bad = []
     for entry in entries:
         text = entry.read_text("utf-8", errors="replace")
-        for key in ("[Desktop Entry]", "Name=", "Type=", "Exec="):
+        for key in ("[Desktop Entry]", "Name=", "Type="):
             if key not in text:
                 bad.append(f"{entry.name}: missing {key}")
+        # KPackage metadata (Plasma themes) is Type=Service and carries no Exec;
+        # only launcher entries (Type=Application) must point at a program.
+        if "Type=Application" in text and "Exec=" not in text:
+            bad.append(f"{entry.name}: missing Exec=")
     rep.add(not bad, f"{len(entries)} desktop entries valid", "; ".join(bad[:3]))
 
 
