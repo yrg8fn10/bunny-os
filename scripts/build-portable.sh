@@ -124,7 +124,7 @@ fi
 mkdir -p "${STAGE}/python"
 PY312_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz"
 PY312_SHA="6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461"
-PY312_CACHE="${BUN_PY312_CACHE:-/workspace/py312-runtime/py312.tar.gz}"
+PY312_CACHE="${BUN_PY312_CACHE:-${HOME}/.cache/bunbun-build/py312.tar.gz}"
 mkdir -p "$(dirname "${PY312_CACHE}")"
 if [[ ! -f "${PY312_CACHE}" ]]; then
   curl -fsSL -o "${PY312_CACHE}" "${PY312_URL}" \
