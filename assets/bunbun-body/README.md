@@ -8,7 +8,7 @@ Design reference: Ava approved the "actual bunny" concept (Dec 13 2026 ~7:20 AM 
 
 Renderer plan (v0.1): Shimeji-style sprite + transform motion. One sprite per pose,
 animation comes from position/scale/tilt curves in the host (taskbar popup, bunhud
-overlay, game-mode sidekick), not per-frame redraws. Poses to cut next: idle, wave,
+overlay, game-mode sidekick), not per-frame redraws. Poses cut: idle. Poses to cut next: wave,
 hop (2-3 mid-hop frames), sit, peek (2 frames).
 
 Rules from the approved design: cream/white fur, long pink-inner ears that emote,

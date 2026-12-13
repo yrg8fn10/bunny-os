@@ -198,7 +198,7 @@ Item {
 
         mainItem: Item {
             width: 340
-            height: 470
+            height: 590
 
             // her speech bubble + chat, all native
             ColumnLayout {
@@ -206,44 +206,43 @@ Item {
                 anchors.margins: 10
                 spacing: 8
 
-                RowLayout {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 8
-                    Image {
-                        Layout.preferredWidth: 56
-                        Layout.preferredHeight: 56
-                        source: Qt.resolvedUrl("../images/bunbun-avatar.png")
-                        fillMode: Image.PreserveAspectFit
-                        mipmap: true
-                    }
-                    ColumnLayout {
-                        spacing: 2
-                        Rectangle {  // the speech bubble
-                            Layout.fillWidth: true
-                            radius: 12
-                            color: root.bunnyPinkSoft
-                            border.color: root.bunnyPink
-                            border.width: 1
-                            implicitHeight: bubbleText.implicitHeight + 16
-                            Text {
-                                id: bubbleText
-                                anchors.fill: parent
-                                anchors.margins: 8
-                                text: root.bubbleText
-                                color: root.bunnyInk
-                                wrapMode: Text.WordWrap
-                                font.pixelSize: 12
-                            }
-                        }
+                    spacing: 2
+                    Rectangle {  // the speech bubble
+                        Layout.fillWidth: true
+                        radius: 12
+                        color: root.bunnyPinkSoft
+                        border.color: root.bunnyPink
+                        border.width: 1
+                        implicitHeight: bubbleText.implicitHeight + 16
                         Text {
-                            text: root.brainAlive ? "brain: awake" : "brain: asleep"
-                            color: root.brainAlive ? "#5B9E6B" : "#B25B5B"
-                            font.pixelSize: 9
+                            id: bubbleText
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            text: root.bubbleText
+                            color: root.bunnyInk
+                            wrapMode: Text.WordWrap
+                            font.pixelSize: 12
                         }
+                    }
+                    Text {
+                        text: root.brainAlive ? "brain: awake" : "brain: asleep"
+                        color: root.brainAlive ? "#5B9E6B" : "#B25B5B"
+                        font.pixelSize: 9
                     }
                 }
 
                 Item { Layout.fillHeight: true }
+
+                Image {  // Bun Bun herself, standing in her popup
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 190
+                    Layout.preferredHeight: 352
+                    source: Qt.resolvedUrl("../images/bunbun-body-idle.png")
+                    fillMode: Image.PreserveAspectFit
+                    mipmap: true
+                }
 
                 RowLayout {
                     Layout.fillWidth: true

@@ -103,6 +103,7 @@ STATIC = {
     "/popup/popup.css": ("popup/popup.css", "text/css; charset=utf-8"),
     "/popup/popup.js": ("popup/popup.js", "application/javascript; charset=utf-8"),
     "/img/bunbun-avatar.png": ("img/bunbun-avatar.png", "image/png"),
+    "/img/bunbun-body-idle.png": ("img/bunbun-body-idle.png", "image/png"),
 }
 
 
