@@ -39,6 +39,7 @@ body {
   transform: rotate(-45deg) skewX(-12deg);
 }
 .dots { display: inline-flex; gap: 5px; padding: 4px 2px; }
+.dots[hidden] { display: none; }
 .dots i {
   width: 9px; height: 9px; border-radius: 50%;
   background: #ff9abf; opacity: .45;
