@@ -176,6 +176,26 @@ def ibeam_painter(img):
         polyg(d, tri, fill=CARROT)
 
 
+def paw_cursor_painter(img):
+    """The normal pointer IS a paw: a pink paw tilted 45 degrees so the
+    middle toe points to the upper-left, where the click point lives."""
+    toes = [  # (cx, cy, rx, ry), upright, before the tilt
+        (32.0, 13.5, 5.6, 8.6),   # middle toe: the pointer
+        (21.8, 19.5, 4.6, 6.4),
+        (42.2, 19.5, 4.6, 6.4),
+    ]
+    pad = (32.0, 34.5, 12.6, 10.4)
+    def shapes(d, fill, grow):
+        for (cx, cy, rx, ry) in toes + [pad]:
+            d.ellipse([s(cx - rx - grow), s(cy - ry - grow),
+                       s(cx + rx + grow), s(cy + ry + grow)], fill=fill)
+    tmp = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(tmp)
+    shapes(d, WHITE, 2.4)   # outline pass
+    shapes(d, PINK, 0.0)    # body pass
+    img.alpha_composite(tmp.rotate(45, resample=Image.BICUBIC, expand=False))
+
+
 def spinner_painter(i, total=8):
     def paint(img):
         d = ImageDraw.Draw(img)
@@ -273,14 +293,15 @@ def build_anim(name, frames=8, delay_ms=90):
 
 def main():
     os.makedirs(os.path.join(OUT, "cursors"), exist_ok=True)
-    build_static("left_ptr", arrow_painter, 18, 10)
+    build_static("left_ptr", paw_cursor_painter, 9, 9)
     build_static("pointing_hand", hand_painter, 31.5, 10)
     build_static("ibeam", ibeam_painter, 32, 10)
     build_anim("wait")
     curs = os.path.join(OUT, "cursors")
     for alias, target in [("hand2", "pointing_hand"), ("xterm", "ibeam"),
                           ("watch", "wait"), ("busy", "wait"),
-                          ("progress", "wait"), ("left_ptr_watch", "wait")]:
+                          ("progress", "wait"), ("left_ptr_watch", "wait"),
+                          ("default", "left_ptr"), ("arrow", "left_ptr")]:
         p = os.path.join(curs, alias)
         if os.path.lexists(p):
             os.remove(p)
@@ -292,7 +313,7 @@ def main():
     # preview sheet on light and dark
     sheet = Image.new("RGBA", (660, 300), (58, 60, 66, 255))
     x = 24
-    for name, painter in (("left_ptr", arrow_painter), ("pointing_hand", hand_painter), ("ibeam", ibeam_painter)):
+    for name, painter in (("left_ptr", paw_cursor_painter), ("pointing_hand", hand_painter), ("ibeam", ibeam_painter)):
         img = render(72, painter)
         sheet.alpha_composite(img, (x, 30))
         sheet.alpha_composite(img, (x, 140))
