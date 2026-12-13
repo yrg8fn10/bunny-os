@@ -23,7 +23,7 @@ verify: ## Fast repo integrity check (no Arch required)
 	@python3 tools/verify.py
 
 test: ## Run Bun Bun unit tests
-	@cd bunbun && python3 -m unittest discover -s tests -t . -v
+	@cd bunbun && BUNNY_MAM_SERVER=0 python3 -m unittest discover -s tests -t . -v
 
 iso: preflight validate ## Build BunnyOS-installer.iso on this host (root required)
 	@sudo ./build_bunny_os_iso.sh

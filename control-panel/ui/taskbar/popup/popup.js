@@ -4,6 +4,16 @@
 const bubbleText = document.getElementById("bubble-text");
 const dots = document.getElementById("dots");
 const sprite = document.getElementById("sprite");
+const bodyImg = sprite.querySelector("img");
+const IDLE_SRC = bodyImg.getAttribute("src");
+const WAVE_SRC = IDLE_SRC.replace("bunbun-body-idle.png", "bunbun-body-wave.png");
+let waveTimer = null;
+
+function waveHello() {
+  bodyImg.src = WAVE_SRC;
+  clearTimeout(waveTimer);
+  waveTimer = setTimeout(() => { bodyImg.src = IDLE_SRC; }, 1400);
+}
 const form = document.getElementById("ask");
 const input = document.getElementById("ask-text");
 let lastReply = null;
@@ -27,6 +37,7 @@ async function greet() {
   sprite.classList.remove("pop");
   void sprite.offsetWidth;
   sprite.classList.add("pop");
+  waveHello();
   try {
     const r = await post("/api/greet");
     if (r.greet) say(r.greet);

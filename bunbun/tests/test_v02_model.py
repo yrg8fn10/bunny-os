@@ -9,6 +9,7 @@ from unittest import mock
 
 from bunbun import config as cfgmod
 from bunbun.config import PACKAGE_DATA
+from bunbun.mam.llm import BrainChain
 from bunbun.mam.conversation import (ConversationEngine, LocalBrain,
                                      build_brain, persona_pools)
 
@@ -54,8 +55,9 @@ class BuildBrain(unittest.TestCase):
             model.write_bytes(b"x")
             cfg = cfgmod.AgentConfig(mam_model_path=model, mam_llama_cli=_fake_cli(tmp))
             brain = build_brain(cfg)
-            self.assertIsInstance(brain, LocalBrain)
-            self.assertTrue(brain.available())
+            self.assertIsInstance(brain, BrainChain)
+            self.assertIsInstance(brain.cli, LocalBrain)
+            self.assertTrue(brain.cli.available())
 
     def test_mam_enabled_false_disables_the_brain(self):
         with tempfile.TemporaryDirectory() as d:
@@ -77,16 +79,17 @@ class BuildBrain(unittest.TestCase):
             env = {"HOME": str(tmp), "PATH": f"{bindir}:{os.environ['PATH']}"}
             with mock.patch.dict(os.environ, env):
                 brain = build_brain(cfgmod.AgentConfig())
-            self.assertIsInstance(brain, LocalBrain)
-            self.assertEqual(brain.model_path.name, "bundled.gguf")
-            self.assertEqual(Path(brain.cli).name, "llama-cli")
+            self.assertIsInstance(brain, BrainChain)
+            self.assertEqual(brain.cli.model_path.name, "bundled.gguf")
+            self.assertEqual(Path(brain.cli.cli).name, "llama-cli")
 
     def test_no_model_no_brain(self):
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
             env = {"HOME": str(tmp), "PATH": f"{tmp}:{os.environ['PATH']}"}
             with mock.patch.dict(os.environ, env):
-                self.assertIsNone(build_brain(cfgmod.AgentConfig()))
+                cfg = cfgmod.AgentConfig(mam_server_enabled=False)
+                self.assertIsNone(build_brain(cfg))
 
 
 class BrainKnobs(unittest.TestCase):
@@ -106,9 +109,10 @@ class BrainKnobs(unittest.TestCase):
                                      mam_max_tokens=48, mam_temp=0.5,
                                      mam_timeout=7.5)
             brain = build_brain(cfg)
-            self.assertEqual(brain.max_tokens, 48)
-            self.assertEqual(brain.temp, 0.5)
-            self.assertEqual(brain.timeout, 7.5)
+            self.assertIsInstance(brain, BrainChain)
+            self.assertEqual(brain.cli.max_tokens, 48)
+            self.assertEqual(brain.cli.temp, 0.5)
+            self.assertEqual(brain.cli.timeout, 7.5)
 
 
 class CuriousFlavor(unittest.TestCase):

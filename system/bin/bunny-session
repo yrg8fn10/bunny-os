@@ -154,8 +154,8 @@ gaming_possible() {
 run_gamescope() {
   local -a args=("$@")
   local rc=0
-  log "starting gamescope ${args[*]} -- ${PANEL} --kiosk"
-  gamescope "${args[@]}" -- "${PANEL}" --kiosk || rc=$?
+  log "starting gamescope ${args[*]} -- ${PANEL} --kiosk --view=gamehub"
+  gamescope "${args[@]}" -- "${PANEL}" --kiosk --view=gamehub || rc=$?
   log "gamescope exited with status ${rc}"
   return "${rc}"
 }

@@ -10,13 +10,14 @@ import { createCompanion } from './companion.js';
 import { esc, platformLabel } from './util.js';
 import { RECOMMENDED } from './views/tweaks.js';
 import * as home from './views/home.js';
+import * as gamehub from './views/gamehub.js';
 import * as platforms from './views/platforms.js';
 import * as tweaks from './views/tweaks.js';
 import * as bunbun from './views/bunbun.js';
 import * as settings from './views/settings.js';
 
-const VIEWS = { home, platforms, tweaks, bunbun, settings };
-const VIEW_ORDER = ['home', 'platforms', 'tweaks', 'bunbun', 'settings'];
+const VIEWS = { home, gamehub, platforms, tweaks, bunbun, settings };
+const VIEW_ORDER = ['home', 'gamehub', 'platforms', 'tweaks', 'bunbun', 'settings'];
 const NUMERIC = new Set([
   'performance.fps_cap',
   'performance.tdp_watts',
@@ -76,7 +77,9 @@ const companion = createCompanion({ onOpen: () => navigate('bunbun') });
 // #quickaccess is deferred until the first navigate() lands, otherwise the boot
 // sequence repaints focus onto Home and the menu opens with no focus inside it.
 let pendingQuick = location.hash === '#quickaccess';
-let pendingView = location.hash === '#bunbun' ? 'bunbun' : null;
+// Any registered view can be deep-linked (the Game Mode kiosk boots with
+// #gamehub; the dock's Bun Bun icon uses #bunbun).
+let pendingView = VIEWS[location.hash.replace(/^#/, '')] ? location.hash.replace(/^#/, '') : null;
 
 function onAction(action) {
   if (action === 'quick-menu') {
@@ -916,7 +919,10 @@ async function boot() {
     }
     await Promise.all([loadStatus({ quiet: true }), loadLibrary({ quiet: true })]);
     await loadAgent();
-    navigate('home');
+    // Entering Game Mode lands on the Game Hub: Bunny OS's own launcher, with
+    // Steam and friends one tap away. A deep link (#gamehub, #bunbun, ...)
+    // still wins, and Desktop Mode keeps Home.
+    navigate(pendingView || (state.status?.mode === 'gaming' ? 'gamehub' : 'home'));
     unsubscribe = api.openEvents(onAgentEvent, (online) => {
       state.bunbun.online = online || state.bunbun.online;
       paintChrome();

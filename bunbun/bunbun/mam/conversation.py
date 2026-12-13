@@ -20,6 +20,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .llm import BrainChain, ServerBrain, DEFAULT_SERVER_URL, _env_server_off as _server_off_env
+
 # Topic routers, checked in order. Deliberately small: a companion, not a
 # search engine.
 _SELF = re.compile(r"\b(who are you|what are you|your name)\b", re.I)
@@ -237,18 +239,34 @@ def find_bundled_cli(explicit) -> str:
     return ""
 
 
-def build_brain(config) -> LocalBrain | None:
-    """Wire the local model from settings; auto-finds the bundled pair."""
+def build_brain(config) -> BrainChain | None:
+    """Wire MAM v2 from settings: the warm server brain first, CLI fallback.
+
+    The server (bunny-brain.service, llama.cpp on localhost) is the default
+    brain when it is running; the pre28 CLI path stays as the fallback, and
+    the rule lines answer when neither is available. Nothing here touches a
+    network beyond 127.0.0.1.
+    """
     if not getattr(config, "mam_enabled", True):
         return None
+    server = None
+    if getattr(config, "mam_server_enabled", True) and not _server_off_env():
+        server = ServerBrain(
+            url=getattr(config, "mam_server_url", None) or DEFAULT_SERVER_URL,
+            max_tokens=int(getattr(config, "mam_max_tokens", 96) or 96),
+            temp=float(getattr(config, "mam_temp", 0.8) or 0.8),
+            timeout=float(getattr(config, "mam_server_timeout", 8.0) or 8.0))
     model = find_bundled_model(getattr(config, "mam_model_path", None))
     cli = find_bundled_cli(getattr(config, "mam_llama_cli", None))
-    if not model or not cli:
+    cli_brain = None
+    if model and cli:
+        cli_brain = LocalBrain(model_path=model, cli_path=cli,
+                               max_tokens=int(getattr(config, "mam_max_tokens", 64) or 64),
+                               temp=float(getattr(config, "mam_temp", 0.8) or 0.8),
+                               timeout=float(getattr(config, "mam_timeout", 20.0) or 20.0))
+    if server is None and cli_brain is None:
         return None
-    return LocalBrain(model_path=model, cli_path=cli,
-                      max_tokens=int(getattr(config, "mam_max_tokens", 64) or 64),
-                      temp=float(getattr(config, "mam_temp", 0.8) or 0.8),
-                      timeout=float(getattr(config, "mam_timeout", 20.0) or 20.0))
+    return BrainChain(server=server, cli=cli_brain)
 
 
 def persona_pools() -> dict[str, Any]:

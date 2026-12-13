@@ -687,6 +687,8 @@ def restart_services():
             ["runuser", "-u", user, "--", "env", env, "systemctl", "--user", "restart",
              "bunny-bunbun.service"] + ([] if _BUNHUD_PAUSED
                                        else ["bunny-bunhud.service"]),
+            ["runuser", "-u", user, "--", "env", env, "systemctl", "--user", "restart",
+             "bunny-brain.service"],
         ]
         for cmd in cmds:
             try:
@@ -783,7 +785,7 @@ def install_extras(top, args=None):
         except Exception:
             log("theme system mirror skipped (read-only /usr); home copy is live")
 
-UPDATER_REVISION = 7
+UPDATER_REVISION = 8
 SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
 
 TASKBAR_UNIT = """[Unit]
@@ -813,6 +815,26 @@ Type=simple
 ExecStart=%(bin)s/bunny-dock-display
 Restart=on-failure
 RestartSec=3s
+
+[Install]
+WantedBy=default.target
+"""
+
+BRAIN_UNIT = """[Unit]
+Description=Bun Bun - warm local brain (llama.cpp server, loopback only)
+PartOf=graphical-session.target
+After=graphical-session.target bunny-bunbun.service
+
+[Service]
+Type=simple
+ExecStart=%(bin)s/bunbun-llama-server
+Environment=PYTHONUNBUFFERED=1
+# No model yet is not an error forever: the updater fetches it and this
+# unit keeps retrying until the brain is warm.
+Restart=on-failure
+RestartSec=10s
+StartLimitIntervalSec=0
+TimeoutStopSec=10s
 
 [Install]
 WantedBy=default.target
@@ -1159,6 +1181,7 @@ def main():
     moves = [("agent", args.opt_dir), ("bunhud", os.path.join(args.opt_dir, "tools", "bunhud")),
              ("python", os.path.join(args.opt_dir, "python")),
              ("mam", os.path.join(args.lib_dir, "mam")),
+             ("mam-server", os.path.join(args.lib_dir, "mam-server")),
              ("stt", os.path.join(args.lib_dir, "stt")),
              ("qwentts", os.path.join(args.lib_dir, "qwentts")),
              ("ui", os.path.join(args.opt_dir, "panel", "ui")),
@@ -1272,6 +1295,35 @@ def main():
                 log("speech + brain models installed (%d)" % n)
         except Exception as e:
             log("model install skipped: %r" % e)
+
+    # The warm brain's big model (MAM v2): a SEPARATE channel file so a
+    # model hiccup can't strand the rest of the update.  Resume-capable,
+    # verified against the manifest, and non-fatal: if it never lands, Bun
+    # Bun stays on the rules/CLI brain and the next update retries it.
+    bmodel = manifest.get("brain_model") or {}
+    if bmodel.get("name") and bmodel.get("sha256"):
+        bdest = os.path.join(args.share_dir, "models", bmodel.get("install_name") or bmodel["name"])
+        if os.path.isfile(bdest):
+            try:
+                if file_sha256(bdest) == bmodel["sha256"]:
+                    log("brain model already installed at %s; skipping" % bdest)
+                    bdest = None
+                else:
+                    log("brain model on disk does not match the manifest; refetching")
+            except Exception as e:
+                log("brain model checksum read failed (%r); refetching" % e)
+        if bdest is not None:
+            try:
+                burl = url.rsplit("/", 1)[0] + "/" + bmodel["name"]
+                bsize = int(bmodel.get("size") or 0)
+                if bsize:
+                    log("fetching Bun Bun's brain model: %.1f MB from the channel"
+                        % (bsize / (1 << 20)))
+                download_file(burl, bdest, bsize, bmodel["sha256"])
+                log("brain model installed at %s" % bdest)
+            except Exception as e:
+                log("brain model fetch failed (she stays on the rules brain "
+                    "until the next update): %r" % e)
 
     # Her ears: the whisper model beside the brain's models, the CLI joining
     # the other helpers on PATH.
@@ -1435,6 +1487,29 @@ def main():
                 log("old stock-panel hide restored for %s" % deck.pw_name)
             except Exception as e:
                 log("panel restore skipped: %r" % e)
+        try:
+            os.makedirs("/etc/systemd/user", exist_ok=True)
+            with open("/etc/systemd/user/bunny-brain.service", "w") as f:
+                f.write(BRAIN_UNIT % {"bin": args.bin_dir})
+            subprocess.run(["systemctl", "--global", "enable",
+                            "bunny-brain.service"],
+                           capture_output=True, timeout=30)
+            subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                            "XDG_RUNTIME_DIR=" + rtd, "systemctl", "--user",
+                            "daemon-reload"], capture_output=True, timeout=30)
+            proc = subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                                   "XDG_RUNTIME_DIR=" + rtd, "systemctl",
+                                   "--user", "restart",
+                                   "bunny-brain.service"],
+                                  capture_output=True, text=True, timeout=60)
+            if proc.returncode == 0:
+                log("warm brain service started for %s" % deck.pw_name)
+            else:
+                tail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
+                log("warm brain start failed for %s: %s (retries on its own)"
+                    % (deck.pw_name, tail[-1] if tail else ("rc=%d" % proc.returncode)))
+        except Exception as e:
+            log("warm brain wiring skipped: %r" % e)
         try:
             os.makedirs("/etc/systemd/user", exist_ok=True)
             with open("/etc/systemd/user/bunny-taskbar.service", "w") as f:

@@ -50,6 +50,9 @@ class AgentConfig:
     mam_max_tokens: int = 64        # one short spoken sentence
     mam_temp: float = 0.8
     mam_timeout: float = 20.0       # seconds; a slow reply loses to the rule lines
+    mam_server_enabled: bool = True # MAM v2: the warm llama.cpp server brain on localhost
+    mam_server_url: str | None = None   # default http://127.0.0.1:8425 (bunny-brain.service)
+    mam_server_timeout: float = 8.0 # seconds; a stalled server loses to the CLI brain
     curiosity_enabled: bool = True  # the get-to-know-you layer (Ava, Nov 17 2026); asks are rare and local-only
     curiosity_minutes_into_session: float = 12.0  # warm-up before her first question in a session
     curiosity_max_per_week: int = 0  # 0 = unlimited (Ava's ask, Nov 17 2026); set a number to cap questions per rolling week
@@ -90,6 +93,14 @@ def _optional_int(value: Any, default: int | None) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _optional_str(value) -> str | None:
+    """A string setting that may legitimately be empty/None."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
 
 
 def _coerce_bool(value: Any, default: bool) -> bool:
@@ -145,7 +156,10 @@ def load_config(settings_file: Path | None = None,
         mam_enabled=_coerce_bool(pick("mam_enabled", cfg.mam_enabled), cfg.mam_enabled),
         mam_model_path=_optional_path(pick("mam_model_path", None)),
         mam_llama_cli=_optional_path(pick("mam_llama_cli", None)),
-        mam_max_tokens=int(pick("mam_max_tokens", cfg.mam_max_tokens)),
+        mam_server_enabled=_coerce_bool(pick("mam_server_enabled", cfg.mam_server_enabled), cfg.mam_server_enabled),
+    mam_server_url=_optional_str(pick("mam_server_url", None)),
+    mam_server_timeout=float(pick("mam_server_timeout", cfg.mam_server_timeout)),
+    mam_max_tokens=int(pick("mam_max_tokens", cfg.mam_max_tokens)),
         mam_temp=float(pick("mam_temp", cfg.mam_temp)),
         mam_timeout=float(pick("mam_timeout", cfg.mam_timeout)),
     )

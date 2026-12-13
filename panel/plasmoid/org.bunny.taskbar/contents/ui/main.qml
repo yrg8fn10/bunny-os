@@ -239,7 +239,7 @@ Item {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 190
                     Layout.preferredHeight: 352
-                    source: Qt.resolvedUrl("../images/bunbun-body-idle.png")
+                    source: Qt.resolvedUrl("../images/" + root.bodyPose)
                     fillMode: Image.PreserveAspectFit
                     mipmap: true
                 }
@@ -268,10 +268,13 @@ Item {
     property bool brainAlive: false
     property string bubbleText: "Hi hi! I'm right here. What are we getting into?"
     property var running: ({})
+    property string bodyPose: "bunbun-body-idle.png"
 
     function toggleBunny() {
         bunnyPopup.visible = !bunnyPopup.visible
         if (bunnyPopup.visible) {
+            root.bodyPose = "bunbun-body-wave.png"
+            waveReset.restart()
             // Her voice greets out loud through the brain's own pipeline.
             api("POST", "/api/greet", "", function (status, body) {
                 if (status === 200 && body) {
@@ -295,6 +298,12 @@ Item {
                     bubbleText = "Mmm, my brain didn't answer. Try again in a bit."
                 }
             })
+    }
+
+    Timer {  // her wave settles back into idle
+        id: waveReset
+        interval: 1400
+        onTriggered: root.bodyPose = "bunbun-body-idle.png"
     }
 
     Timer {

@@ -325,12 +325,23 @@ class AgentService:
                 "mood": self.mood.to_dict(),
                 "local_only": True,
             },
+            "brain": self.brain_status(),
             "engine": self.engine.status(),
             "library": self.library.status(),
             "watcher": snap.as_dict(),
             "coop": self.coop.status(),
             "events": self.bus.recent(10),
         }
+
+    def brain_status(self) -> dict[str, Any]:
+        """MAM v2: which brain is actually answering (server | cli | rules)."""
+        try:
+            convo = self.engine.conversation_brain()
+            if convo is not None:
+                return convo.status()
+        except Exception:
+            pass
+        return {"mode": "rules"}
 
     def health(self) -> dict[str, Any]:
         return {

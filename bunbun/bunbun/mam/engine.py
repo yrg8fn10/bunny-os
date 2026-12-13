@@ -294,6 +294,15 @@ class MAMEngine:
         return outcomes
 
     # -- voice commands (pre10 pillar 4) ------------------------------------
+    def conversation_brain(self):
+        """The live brain chain (server/cli/rules), built on first ask."""
+        if self._conversation is None:
+            self._conversation = ConversationEngine(
+                self.persona, build_brain(self.config_ref),
+                facts_provider=self.facts_provider)
+        return self._conversation.brain
+
+    # -- voice commands (pre10 pillar 4) ------------------------------------
     def chat(self, text: str) -> list[Outcome]:
         """Companion conversation (pre10 pillar 3). Empty when she says nothing.
 

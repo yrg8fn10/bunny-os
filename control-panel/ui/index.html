@@ -47,6 +47,10 @@
         <svg class="icon" aria-hidden="true"><use href="#i-home"/></svg>
         <span>Home</span>
       </button>
+      <button class="rail__item" data-action="navigate" data-view="gamehub" data-focusable>
+        <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
+        <span>Game Hub</span>
+      </button>
       <button class="rail__item" data-action="navigate" data-view="platforms" data-focusable>
         <svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg>
         <span>Platforms</span>
@@ -69,6 +73,7 @@
 
     <main class="stage" id="stage">
       <section class="view" data-view-panel="home" aria-label="Home"></section>
+      <section class="view" data-view-panel="gamehub" aria-label="Game Hub" hidden></section>
       <section class="view" data-view-panel="platforms" aria-label="Platforms" hidden></section>
       <section class="view" data-view-panel="tweaks" aria-label="Tweaks" hidden></section>
       <section class="view" data-view-panel="bunbun" aria-label="Bun Bun" hidden></section>

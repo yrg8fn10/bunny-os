@@ -104,6 +104,10 @@ STATIC = {
     "/popup/popup.js": ("popup/popup.js", "application/javascript; charset=utf-8"),
     "/img/bunbun-avatar.png": ("img/bunbun-avatar.png", "image/png"),
     "/img/bunbun-body-idle.png": ("img/bunbun-body-idle.png", "image/png"),
+    "/img/bunbun-body-wave.png": ("img/bunbun-body-wave.png", "image/png"),
+    "/img/bunbun-body-hop.png": ("img/bunbun-body-hop.png", "image/png"),
+    "/img/bunbun-body-sit.png": ("img/bunbun-body-sit.png", "image/png"),
+    "/img/bunbun-body-peek.png": ("img/bunbun-body-peek.png", "image/png"),
 }
 
 
