@@ -67,6 +67,13 @@ ANCHORS = {
 }
 DEFAULT_MARGIN = 16
 LISTEN_SECONDS = 6.0  # how long her ears stay perked after she hears you
+REACT_SECONDS = 1.4  # how long a bouncy hop lasts before she settles
+
+# Her little reaction moments: the feeling in a line moves her body.
+EMOTION_POSES = {
+    "excited": "hop", "proud": "hop", "playful": "hop", "happy": "hop",
+    "calm": "sit", "gentle": "sit", "comfort": "sit", "soft": "sit",
+}
 BUBBLE_SECONDS = 7.0  # how long a spoken line stays up
 FRAME_SECONDS = 0.16  # idle animation pace (~6 fps: lively, not frantic)
 
@@ -197,6 +204,10 @@ class Bunhud:
         self.in_peek = False   # sidekick mode active (a game is running)
         self.tucked = False    # drawn as the peek pose at the screen edge
         self.margin_r = DEFAULT_MARGIN  # current right margin; negative = off-screen
+        self.hop_image = None
+        self.sit_image = None
+        self.react_pose = None   # which reaction pose is up right now
+        self.react_until = 0.0
         self.corner = corner if corner in ANCHORS else "bottom-left"
         self.scale = scale
         # MAM hookup: the companion service's bus drives show/hide.
@@ -373,6 +384,16 @@ class Bunhud:
             self.peek_image = None
             print("bunhud: no peek sprite; sidekick peek stays off")
 
+        # Her reaction poses: hop for the bouncy lines, sit for the soft
+        # ones. Same height as the idle body, right-aligned on the canvas.
+        for attr, name in (("hop_image", "hop"), ("sit_image", "sit")):
+            path = _TOOLS / "assets" / f"bunhud-{name}.png"
+            if path.exists():
+                rimg = Image.open(path).convert("RGBA")
+                rh = self.sprite_h
+                rw = max(1, round(rimg.width * rh / rimg.height))
+                setattr(self, attr, rimg.resize((rw, rh), Image.LANCZOS))
+
         self.surface = self.compositor.create_surface()
         self.layer_surface = self.layer_shell.get_layer_surface(
             self.surface, None, LAYER_OVERLAY, "bunhud"
@@ -413,6 +434,9 @@ class Bunhud:
         # while the perk is live (she is never tucked and perked at once).
         if self.tucked and self.peek_image is not None:
             c.alpha_composite(self.peek_image, (self.peek_x, self.peek_y))
+        elif (self.react_pose is not None and time.monotonic() < self.react_until):
+            w, h = self.react_pose.size
+            c.alpha_composite(self.react_pose, (self.canvas_w - w, self.canvas_h - h))
         elif self.listening_image is not None and self.listening_until:
             c.alpha_composite(self.listening_image, (self.sprite_x, self.sprite_y))
         else:
@@ -543,11 +567,23 @@ class Bunhud:
             return
         self.bubble_text = text[:280]
         self.bubble_until = time.monotonic() + BUBBLE_SECONDS
-        # Feeling shows in the body: a bouncy line perks her ears for a
-        # moment; soft lines stay on the idle face. No new assets needed.
-        if emotion in ("excited", "proud", "playful"):
-            self.start_listening()
+        # Feeling shows in the body: a bouncy line gets a little hop,
+        # a soft line has her settle into a sit while she talks.
+        pose = EMOTION_POSES.get((emotion or "").lower())
+        if pose == "hop" and self.hop_image is not None:
+            self.react_pose = self.hop_image
+            self.react_until = time.monotonic() + REACT_SECONDS
+        elif pose == "sit" and self.sit_image is not None:
+            self.react_pose = self.sit_image
+            self.react_until = self.bubble_until  # she stays sat while she talks
         self._dirty = True
+
+    def settle_react(self):
+        """Back to the idle body once the reaction has had its moment."""
+        if self.react_pose is not None and time.monotonic() > self.react_until:
+            self.react_pose = None
+            self.react_until = 0.0
+            self._dirty = True
 
     def settle_bubble(self):
         if self.bubble_text and time.monotonic() > self.bubble_until:
@@ -576,9 +612,11 @@ class Bunhud:
                 self.display.dispatch()
                 self.settle_ears()
                 self.settle_bubble()
+                self.settle_react()
                 self.drain_mam()
                 now = time.monotonic()
-                if self.frame_images and not self.tucked and now >= self.next_frame_at:
+                if (self.frame_images and not self.tucked
+                        and self.react_pose is None and now >= self.next_frame_at):
                     self.frame_index = (self.frame_index + 1) % len(self.frame_images)
                     self.next_frame_at = now + FRAME_SECONDS
                     self._dirty = True
