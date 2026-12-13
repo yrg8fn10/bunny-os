@@ -63,6 +63,15 @@ for tool in bunny-os bunny-os-setup; do
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"
 done
+# The Game Hub's launchers: the scanner reads the real Steam library and the
+# launcher maps a game id to a real launch command.  The update payload's
+# apply step copies bin/* into /usr/local/bin, so staging them here is what
+# keeps an ISO Deck and a channel-updated Deck on the same launch path.
+for tool in bunny-launcher bunny-platform-scan; do
+  src="${ROOT}/launchers/bin/${tool}"
+  [[ -f "${src}" ]] || die "missing ${src}"
+  install -m 0755 "${src}" "${STAGE}/bin/${tool}"
+done
 
 # --- web UI ------------------------------------------------------------------
 cp -a "${ROOT}/control-panel/ui/." "${STAGE}/ui/"
@@ -392,7 +401,7 @@ fi
 
 # payload completeness: check the files, not just the manifest
 for _f in bin/bunny-taskbar bin/bunny-rewire bin/bunny-selftest bin/bunny-upgrade \
-          bin/bunny-return-to-gaming \
+          bin/bunny-return-to-gaming bin/bunny-launcher bin/bunny-platform-scan \
           decky-theme/bunny-cute/theme.json decky-theme/bunny-cute/shared.css \
           python/bin/python3 \
           agent/bunbun/service.py; do

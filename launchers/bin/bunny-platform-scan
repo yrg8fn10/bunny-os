@@ -56,7 +56,6 @@ def add_game(platform: str, game: dict) -> None:
     game["platform"] = platform
     game["game_id"] = gid
     game.setdefault("size_bytes", 0)
-    game.setdefault("last_played_days", 0)
     game.setdefault("source", platform)
     games[key] = game
 
@@ -115,14 +114,22 @@ for library in sorted(library_paths):
             last = int(vdf_field(text, "LastPlayed") or 0)
         except ValueError:
             last = 0
-        days = max(0, int((time.time() - last) / 86400)) if last else 0
-        add_game("steam", {
-            "game_id": f"steam:{appid}",
-            "title": name,
-            "size_bytes": size,
-            "last_played_days": days,
-            "install_dir": str(apps / "common"),
-        })
+        if last:
+            entry = {
+                "game_id": f"steam:{appid}",
+                "title": name,
+                "size_bytes": size,
+                "last_played_days": max(0, int((time.time() - last) / 86400)),
+                "install_dir": str(apps / "common"),
+            }
+        else:
+            entry = {
+                "game_id": f"steam:{appid}",
+                "title": name,
+                "size_bytes": size,
+                "install_dir": str(apps / "common"),
+            }
+        add_game("steam", entry)
 
 # ---------------------------------------------------------------------------
 # Heroic (Epic via Legendary, GOG)
@@ -153,7 +160,6 @@ for heroic in heroic_dirs:
                     "game_id": f"epic:{app_name}",
                     "title": title,
                     "size_bytes": int(meta.get("install_size") or 0),
-                    "last_played_days": 0,
                     "install_dir": meta.get("install_path"),
                 })
 
@@ -173,7 +179,6 @@ for heroic in heroic_dirs:
                     "game_id": f"gog:{app_id}",
                     "title": title,
                     "size_bytes": int(meta.get("install_size") or 0),
-                    "last_played_days": 0,
                     "install_dir": meta.get("install_path"),
                 })
 
@@ -210,7 +215,6 @@ for db in lutris_dbs:
             "game_id": f"lutris:{ident}",
             "title": name,
             "size_bytes": 0,
-            "last_played_days": 0,
             "runner": record.get("runner"),
             "install_dir": record.get("directory"),
         })
@@ -242,7 +246,6 @@ for playlists in retro_dirs:
             "game_id": f"retroarch:{playlist.stem}",
             "title": title,
             "size_bytes": 0,
-            "last_played_days": 0,
             "entries": count,
         })
 
@@ -281,7 +284,16 @@ platforms = [
     },
 ]
 
-ordered = sorted(games.values(), key=lambda g: (g.get("last_played_days") or 0, g.get("title") or ""))
+# Most recently played first; games never played follow them, each
+# group alphabetical by title.
+ordered = sorted(
+    games.values(),
+    key=lambda g: (
+        1 if g.get("last_played_days") is None else 0,
+        g.get("last_played_days") or 0,
+        g.get("title") or "",
+    ),
+)
 document = {
     "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     "source": "live",
