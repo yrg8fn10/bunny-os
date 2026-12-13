@@ -21,8 +21,10 @@ def test_parse_sse_line():
 
 
 def test_event_to_command():
+    # pre15: the game starting peeks her in from the screen edge, the
+    # single-player sidekick, instead of standing her full-body in the corner.
     assert mam_bridge.event_to_command({"topic": "game.started"}) == {
-        "cmd": "show", "text": None,
+        "cmd": "peek", "text": None,
     }
     spoken = {"topic": "bunbun.spoken", "payload": {"text": "hop hop!"}}
     assert mam_bridge.event_to_command(spoken) == {

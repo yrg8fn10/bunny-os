@@ -184,10 +184,19 @@ class Bunhud:
                  listening_sprite: str | None = None,
                  frames_dir: str | None = None,
                  mam_host: str | None = None, mam_port: int = 8422,
-                 always_show: bool | None = None):
+                 always_show: bool | None = None,
+                 peek_sprite: str | None = None):
         self.sprite_path = sprite_path
         self.listening_sprite = listening_sprite
         self.frames_dir = frames_dir
+        # Sidekick peek: while a game runs she slides in from the screen
+        # edge in her peek pose instead of standing full-body in the corner.
+        self.peek_path = peek_sprite
+        self.peek_image = None
+        self.peek_x = self.peek_y = 0
+        self.in_peek = False   # sidekick mode active (a game is running)
+        self.tucked = False    # drawn as the peek pose at the screen edge
+        self.margin_r = DEFAULT_MARGIN  # current right margin; negative = off-screen
         self.corner = corner if corner in ANCHORS else "bottom-left"
         self.scale = scale
         # MAM hookup: the companion service's bus drives show/hide.
@@ -351,6 +360,19 @@ class Bunhud:
         else:
             self.listening_image = None
 
+        # Her sidekick peek: same height as the idle body, right-aligned on
+        # the canvas so her cut edge hugs the screen edge when she peeks.
+        if self.peek_path and os.path.exists(self.peek_path):
+            pimg = Image.open(self.peek_path).convert("RGBA")
+            ph = self.sprite_h
+            pw = max(1, round(pimg.width * ph / pimg.height))
+            self.peek_image = pimg.resize((pw, ph), Image.LANCZOS)
+            self.peek_x = self.canvas_w - pw
+            self.peek_y = self.canvas_h - ph
+        else:
+            self.peek_image = None
+            print("bunhud: no peek sprite; sidekick peek stays off")
+
         self.surface = self.compositor.create_surface()
         self.layer_surface = self.layer_shell.get_layer_surface(
             self.surface, None, LAYER_OVERLAY, "bunhud"
@@ -387,8 +409,11 @@ class Bunhud:
         """Render the current state (frame, ears, bubble) onto the canvas."""
         c = self.canvas
         c.paste((0, 0, 0, 0), (0, 0, self.canvas_w, self.canvas_h))
-        # Her body: the listening face wins while the perk is live.
-        if self.listening_image is not None and self.listening_until:
+        # Her body: tucked sidekick peek wins; the listening face wins
+        # while the perk is live (she is never tucked and perked at once).
+        if self.tucked and self.peek_image is not None:
+            c.alpha_composite(self.peek_image, (self.peek_x, self.peek_y))
+        elif self.listening_image is not None and self.listening_until:
             c.alpha_composite(self.listening_image, (self.sprite_x, self.sprite_y))
         else:
             idx = self.frame_index % len(self.frame_images)
@@ -444,7 +469,50 @@ class Bunhud:
         self._blit()
         self._dirty = False
 
+    def _set_margin_r(self, value: int) -> None:
+        self.margin_r = value
+        m = DEFAULT_MARGIN
+        self.layer_surface.set_margin(m, value, m, m)  # top, right, bottom, left
+        self.surface.commit()
+
+    def _slide_margin(self, target: int, steps: int = 8, delay: float = 0.06) -> None:
+        start = self.margin_r if self.margin_r is not None else DEFAULT_MARGIN
+        for i in range(1, steps + 1):
+            self._set_margin_r(int(start + (target - start) * i / steps))
+            time.sleep(delay)
+
+    def peek_in(self):
+        """Game started: she slides in from the screen edge, sidekick-style."""
+        if not self.is_gaming or self.peek_image is None:
+            self.show()
+            return
+        self.in_peek = True
+        self.tucked = True
+        if not self.shown:
+            self._set_margin_r(-self.canvas_w)  # start fully off-screen
+            self.layer_surface.set_size(self.canvas_w, self.canvas_h)
+            self.shown = True
+            self._dirty = True
+            self._redraw()
+            self._slide_margin(0)  # flush: her cut edge hugs the screen edge
+        else:
+            self._dirty = True
+        self._redraw()
+
+    def settle_peek(self):
+        """Back to the edge peek once she has had her say."""
+        if not self.in_peek or self.peek_image is None:
+            self.hide()
+            return
+        self.tucked = True
+        self._dirty = True
+
     def show(self):
+        if self.in_peek and self.peek_image is not None and self.tucked:
+            self.tucked = False  # she steps out from the edge to talk
+            self._dirty = True
+            self._redraw()
+            return
         self.shown = True
         self._dirty = True
 
@@ -510,7 +578,7 @@ class Bunhud:
                 self.settle_bubble()
                 self.drain_mam()
                 now = time.monotonic()
-                if self.frame_images and now >= self.next_frame_at:
+                if self.frame_images and not self.tucked and now >= self.next_frame_at:
                     self.frame_index = (self.frame_index + 1) % len(self.frame_images)
                     self.next_frame_at = now + FRAME_SECONDS
                     self._dirty = True
@@ -561,13 +629,19 @@ class Bunhud:
                 emotion = item.get("emotion")
             else:
                 command = item
-            if command == "show":
+            if command == "peek":
+                self.peek_in()
+            elif command == "show":
                 if not (self.is_gaming and self.always_show):
                     self.show()
             elif command == "hide":
                 # On the desktop she is part of the OS: only the control
                 # socket or the session tearing down takes her off screen.
-                if self.is_gaming:
+                # In a game she settles back to her edge peek instead of
+                # leaving: she stays with you while you play.
+                if self.is_gaming and self.in_peek:
+                    self.settle_peek()
+                elif self.is_gaming:
                     self.hide()
             elif command == "listen":
                 self.start_listening()
@@ -589,6 +663,8 @@ class Bunhud:
                 self.hide()
             elif line == "show":
                 self.show()
+            elif line == "peek":
+                self.peek_in()
             elif line == "listen":
                 self.start_listening()
             elif line.startswith("say "):
@@ -648,12 +724,18 @@ def main() -> int:
         default=None,
         help="show her only on MAM events, never by default",
     )
+    parser.add_argument(
+        "--peek-sprite",
+        default=str(_TOOLS / "assets" / "bunhud-peek.png"),
+        help="PNG with alpha drawn as her side-of-screen peek in a game",
+    )
     args = parser.parse_args()
     hud = Bunhud(
         args.sprite,
         args.corner,
         args.scale,
         listening_sprite=args.listening_sprite,
+        peek_sprite=args.peek_sprite,
         frames_dir=args.frames_dir,
         mam_host=args.mam_host if args.mam else None,
         mam_port=args.mam_port,

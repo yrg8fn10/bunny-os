@@ -3,7 +3,7 @@
 
 Connects to the companion service's local SSE stream
 (127.0.0.1:8422/v1/stream) and turns MAM bus events into bunhud
-commands: the game started, she appears; you spoke, her ears perk up
+commands: the game started, she peeks in from the screen edge; you spoke, her ears perk up
 (the "listen" face); she spoke, her line goes into a native bubble
 above her head — no web page needed; the agent stopped, she steps
 aside.
@@ -22,7 +22,7 @@ import threading
 # Revisit when the MAM engine grows show/hide-aware topics.
 # (command, payload field to carry through, or None)
 TOPIC_COMMANDS = {
-    "game.started": ("show", None),
+    "game.started": ("peek", None),
     "agent.started": ("show", None),
     "bunbun.spoken": ("speak", "text"),
     "player.spoke": ("listen", None),
