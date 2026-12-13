@@ -40,6 +40,46 @@ grep -q "systemctl not run" "$tmp/out.log" \
   && t ok "DESTDIR mode skips systemctl for bunhud" \
   || t no "bunhud DESTDIR systemctl skip"
 
+# The "Return to Gaming Mode" button: bunny-rewire shadows Valve's
+# steam.desktop so the tray item opens the Bunny session, and captures
+# Valve's original Exec line for the fallback.
+mkdir -p "$tmp/root/usr/share/applications"
+cat >"$tmp/root/usr/share/applications/steam.desktop" <<'EOF'
+[Desktop Entry]
+Name=Steam
+Exec=/usr/bin/steam %U
+
+[Desktop Action ReturnToGamingMode]
+Name=Return to Gaming Mode
+Exec=steam -tenfoot
+EOF
+# Staging run: with DESTDIR set, APPS is the prefix-relative install path
+# (install.sh passes no override, so this is the shipping shape).
+R3APPS="/usr/local/share/applications"
+DESTDIR="$tmp/root" BIN="$tmp/bin/taskbar" LIB="$tmp/lib" APPS="$R3APPS" \
+  bash system/bin/bunny-rewire >"$tmp/out3.log" 2>&1
+grep -q "steam.desktop shadowed" "$tmp/out3.log" \
+  && t ok "rewire shadows steam.desktop for the return-to-gaming button" \
+  || t no "steam.desktop shadowing"
+[[ "$(cat "$tmp/root/var/lib/bunny/return-to-gaming-orig" 2>/dev/null)" == "steam -tenfoot" ]] \
+  && t ok "Valve's original gaming-mode command is captured for fallback" \
+  || t no "fallback capture"
+grep -q 'Exec=.*bunny-return-to-gaming' "$tmp/root/$R3APPS/steam.desktop" \
+  && t ok "shadow's gaming-mode action points at the bunny button script" \
+  || t no "shadow action exec"
+grep -q 'Exec=/usr/bin/steam %U' "$tmp/root/$R3APPS/steam.desktop" \
+  && t ok "shadow keeps Steam's normal desktop entry untouched" \
+  || t no "shadow keeps main entry"
+# Updater path: a Steam package update changes the live copy; the next rewire
+# re-reads it, so the saved fallback tracks Valve, not a stale snapshot.
+sed -i 's/^Exec=steam -tenfoot$/Exec=steam -tenfoot -systemcompat/' \
+  "$tmp/root/usr/share/applications/steam.desktop"
+DESTDIR="$tmp/root" BIN="$tmp/bin/taskbar" LIB="$tmp/lib" APPS="$R3APPS" \
+  bash system/bin/bunny-rewire >"$tmp/out4.log" 2>&1
+grep -q "steam -tenfoot -systemcompat" "$tmp/root/var/lib/bunny/return-to-gaming-orig" \
+  && t ok "a Steam update is re-read on the next rewire (fallback stays current)" \
+  || t no "fallback re-read on update"
+
 ui="$tmp/ui"; mkdir -p "$ui"; echo '<html></html>' > "$ui/index.html"
 python3 system/bin/bunny-taskbar --serve-only --port 8449 --ui "$ui" >"$tmp/tb1.log" 2>&1 &
 pid=$!

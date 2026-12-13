@@ -250,7 +250,7 @@ Run these on the live USB before installing. `sudo` is passwordless for the live
 | 11 | IMU | `monitor-sensor` | accelerometer/orientation events |
 | 12 | Suspend | `systemctl suspend`, press power | resumes to the panel, Wi-Fi reconnects |
 | 13 | Steam | launch Steam from Platforms | login screen renders, a game starts |
-| 14 | Desktop | Settings → Desktop Mode | Plasma starts; return to Gaming Mode |
+| 14 | Desktop | Settings → Desktop Mode | Plasma starts; the Steam tray's Return to Gaming Mode opens the Bunny Game Hub session |
 | 15 | Firmware | `fwupdmgr get-devices` | devices enumerate; Deck BIOS may not be listed as updatable |
 | 16 | Installer | `sudo bunny-install --dry-run` | sees the internal disk, changes nothing |
 

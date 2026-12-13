@@ -51,6 +51,38 @@ X-KDE-autostart-phase=desktop
 EOF
 info "autostart: bunny-desktop-theme.desktop"
 
+# The "Return to Gaming Mode" button. Valve's steam.desktop ships a
+# ReturnToGamingMode desktop action (the item on the Steam tray icon in
+# desktop mode). Bunny owns that click without touching Steam: a shadow copy
+# of steam.desktop goes in ${APPS}, which beats /usr/share in the XDG search
+# path, and its action Exec points at bunny-return-to-gaming, which opens the
+# Bunny gaming session (Game Hub) and falls back to Valve's original command
+# if the Bunny session cannot start. Idempotent: re-derived from the live
+# /usr copy on every run, so a Steam package update is re-read, not missed.
+STEAM_DESKTOP_SRC="${STEAM_DESKTOP:-${DESTDIR}/usr/share/applications/steam.desktop}"
+if [[ -f "$STEAM_DESKTOP_SRC" ]]; then
+  mkdir -p "${DESTDIR}/var/lib/bunny" 2>/dev/null || true
+  orig_exec="$(awk '
+    /^\[Desktop Action ReturnToGamingMode\]/ {in_action=1; next}
+    in_action && /^\[/ {in_action=0}
+    in_action && /^Exec=/ {sub(/^Exec=/, ""); print; exit}
+  ' "$STEAM_DESKTOP_SRC" 2>/dev/null)"
+  if [[ -n "$orig_exec" ]]; then
+    printf '%s\n' "$orig_exec" >"${DESTDIR}/var/lib/bunny/return-to-gaming-orig"
+    chmod 0600 "${DESTDIR}/var/lib/bunny/return-to-gaming-orig" 2>/dev/null || true
+    awk -v repl="${BIN}/bunny-return-to-gaming" '
+      /^\[Desktop Action ReturnToGamingMode\]/ {in_action=1; print; next}
+      in_action && /^Exec=/ {print "Exec=" repl; in_action=0; next}
+      {print}
+    ' "$STEAM_DESKTOP_SRC" >"${DESTDIR}${APPS}/steam.desktop"
+    chmod 0644 "${DESTDIR}${APPS}/steam.desktop" 2>/dev/null || true
+    info "return-to-gaming: steam.desktop shadowed (button opens Game Hub, Valve fallback saved)"
+  else
+    warn "return-to-gaming: no ReturnToGamingMode action in steam.desktop; button left as Valve shipped it"
+  fi
+fi
+
+
 # The first-boot wizard: wired only while setup is still pending.
 if [[ ! -f "${DESTDIR}/var/lib/bunny/.oobe-done" && ! -f /var/lib/bunny/.oobe-done ]]; then
   put "${DESTDIR}${AUTOSTART_DIR}/bunny-os-setup.desktop" <<EOF

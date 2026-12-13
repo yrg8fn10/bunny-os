@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  bunny-return-to-gaming - what the "Return to Gaming Mode" button runs.
+#
+#  Valve's desktop mode has a "Return to Gaming Mode" item on the Steam tray
+#  icon, driven by the ReturnToGamingMode desktop action in steam.desktop.
+#  bunny-rewire shadows that desktop file with a copy whose action Exec points
+#  here, so the button opens the Bunny gaming session (Bunny Game Hub) instead
+#  of Valve's SteamOS gaming mode.
+#
+#  Steam itself is untouched: Valve's own steam.desktop stays in /usr/share,
+#  and if the Bunny session cannot start, the button falls back to Valve's
+#  original command, captured by bunny-rewire the moment the shadow went in,
+#  so the button can never strand the user.
+#
+#  Logs to ~/.local/state/bunny/return-to-gaming.log
+#  Honors BIN (default /usr/local/bin), BUNNY_ORIG, BUNNY_STATE_DIR.
+# =============================================================================
+set -u
+
+BIN="${BIN:-/usr/local/bin}"
+ORIG_FILE="${BUNNY_ORIG:-/var/lib/bunny/return-to-gaming-orig}"
+STATE_DIR="${BUNNY_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/bunny}"
+LOG_TAG="return-to-gaming"
+
+log() {
+  mkdir -p "$STATE_DIR" 2>/dev/null || true
+  printf '%s %s: %s\n' "$(date '+%F %T')" "$LOG_TAG" "$*" \
+    >>"$STATE_DIR/return-to-gaming.log" 2>/dev/null || true
+}
+
+log "button pressed: requesting the bunny gaming session"
+if [[ -x "${BIN}/bunnyctl" ]]; then
+  if "${BIN}/bunnyctl" switch-mode gaming; then
+    log "bunny gaming session requested (Game Hub)"
+    exit 0
+  fi
+  log "bunnyctl switch-mode gaming failed (status $?)"
+else
+  log "bunnyctl not found at ${BIN}/bunnyctl"
+fi
+
+# Fallback: Valve's original Exec line, captured by bunny-rewire. Desktop
+# field codes (%f %u and friends) are stripped per the desktop-entry spec
+# before the shell splits the line.
+if [[ -s "$ORIG_FILE" ]]; then
+  orig="$(head -n 1 "$ORIG_FILE" | sed 's/%[fFuUdDnNvmk]//g')"
+  if [[ -n "$orig" ]]; then
+    log "falling back to Valve's original: $orig"
+    # shellcheck disable=SC2086
+    exec $orig
+  fi
+fi
+
+log "no saved fallback; last resort: launching steam directly"
+if command -v steam >/dev/null 2>&1; then
+  exec steam
+fi
+log "no fallback available; staying in desktop mode"
+exit 1

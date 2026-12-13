@@ -53,7 +53,7 @@ safe_rmrf "${STAGE}"
 mkdir -p "${STAGE}/bin" "${STAGE}/ui" "${STAGE}/docs"
 
 # --- binaries ----------------------------------------------------------------
-for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate; do
+for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate bunny-return-to-gaming; do
   src="${ROOT}/system/bin/${tool}"
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"
@@ -267,7 +267,13 @@ fi
 #  build host, like STT_BIN above.
 MAM_CLI_DIR="${MAM_CLI_DIR:-/tmp/llama-b12803}"
 MAM_MODEL_SRC="${MAM_MODEL_SRC:-/tmp/bunbun-model.gguf}"
-log_info "mam      staging Bun Bun's local brain (llama.cpp + Qwen2.5-0.5B Q4_K_M)"
+# MAM v2: the warm-server brain.  llama-server (pinned llama.cpp b12244
+# build) + its libs ship IN the payload; the big Qwen3-4B model ships as a
+# SEPARATE channel file that the updater fetches on its own (resumable), so
+# the payload tarball stays small and a model hiccup can't strand the rest
+# of the update.
+MAM_SERVER_DIR="${MAM_SERVER_DIR:-/workspace/llama-b12244}"
+log_info "mam      staging Bun Bun's warm-server brain (llama-server, llama.cpp b12244)"
 if [[ -x "${MAM_CLI_DIR}/llama-cli" && -f "${MAM_MODEL_SRC}" ]]; then
   mkdir -p "${STAGE}/mam" "${STAGE}/share/bunbun/models" "${STAGE}/bin"
   cp -a "${MAM_CLI_DIR}/llama-cli" "${STAGE}/mam/llama-cli"
@@ -281,7 +287,31 @@ LD_LIBRARY_PATH="${LIBS}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" exec "${LIBS}/l
 WRAP
   chmod 0755 "${STAGE}/bin/bunbun-llama-cli"
 else
-  log_warn "no llama.cpp CLI / model found (${MAM_CLI_DIR}, ${MAM_MODEL_SRC}); this payload ships without Bun Bun's local brain"
+  log_warn "no llama.cpp CLI / model found (${MAM_CLI_DIR}, ${MAM_MODEL_SRC}); the CLI fallback brain is missing"
+fi
+
+if [[ -x "${MAM_SERVER_DIR}/llama-server" ]]; then
+  mkdir -p "${STAGE}/mam-server" "${STAGE}/bin"
+  cp -a "${MAM_SERVER_DIR}/llama-server" "${STAGE}/mam-server/llama-server"
+  cp -a "${MAM_SERVER_DIR}"/libllama-server-impl.so "${MAM_SERVER_DIR}"/*.so* "${STAGE}/mam-server/" 2>/dev/null || true
+  cat > "${STAGE}/bin/bunbun-llama-server" <<'WRAP'
+#!/bin/sh
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+LIBS="${DIR}/../lib/bunny/mam-server"
+MODEL_DIR="${BUNNY_BRAIN_MODEL_DIR:-/usr/local/share/bunbun/models}"
+MODEL=""
+for cand in "${MODEL_DIR}/qwen3-4b-instruct-q4_k_m.gguf" "${MODEL_DIR}"/*.gguf; do
+  [ -f "$cand" ] && MODEL="$cand" && break
+done
+if [ -z "${MODEL}" ]; then
+  echo "bunbun-llama-server: no brain model installed yet; the updater fetches it" >&2
+  exit 87
+fi
+exec "${LIBS}/llama-server" -m "${MODEL}" --host 127.0.0.1 --port "${BUNNY_BRAIN_PORT:-8425}" "$@" "${BUNNY_BRAIN_EXTRA_ARGS:-}"
+WRAP
+  chmod 0755 "${STAGE}/bin/bunbun-llama-server"
+else
+  log_warn "no llama-server found at ${MAM_SERVER_DIR}; this payload ships without Bun Bun's warm brain"
 fi
 
 # --- Bun Bun's official voice: the Qwen3-TTS engine (the SERENA preset) ------
@@ -362,6 +392,7 @@ fi
 
 # payload completeness: check the files, not just the manifest
 for _f in bin/bunny-taskbar bin/bunny-rewire bin/bunny-selftest bin/bunny-upgrade \
+          bin/bunny-return-to-gaming \
           decky-theme/bunny-cute/theme.json decky-theme/bunny-cute/shared.css \
           python/bin/python3 \
           agent/bunbun/service.py; do
