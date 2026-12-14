@@ -22,6 +22,7 @@ check leaves the running install untouched; an install that cannot prove
 itself is rolled back before Bun Bun is restarted on the old tree.
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -118,13 +119,40 @@ def fetch(url, timeout=30):
         return r.read()
 
 
-def download_file(url, dest, size, sha256, tries=4):
-    """Resume-capable download into dest.partial, verified against sha256."""
+def _download_once(url, dest, size, sha256, tries):
+    """The download loop proper; download_file holds the lock around it."""
     partial = dest + ".partial"
-    pos = os.path.getsize(partial) if os.path.exists(partial) else 0
-    last_report = pos
+
+    def _sha_file(path):
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    # A leftover partial is progress, not garbage: say so out loud, and if it
+    # is actually complete, just verify and move on without the network.
+    if os.path.exists(partial):
+        pos = os.path.getsize(partial)
+        if size and pos == size and sha256:
+            if _sha_file(partial) == sha256:
+                log("the previous download actually finished; verifying and moving on")
+                os.replace(partial, dest)
+                return
+            log("the leftover download is damaged; starting over")
+            os.remove(partial)
+        elif pos:
+            if size:
+                log("resuming: %.1f of %.1f MB already on disk (%d%%)"
+                    % (pos / (1 << 20), size / (1 << 20),
+                       min(99, int(pos * 100 / size))))
+            else:
+                log("resuming: %.1f MB already on disk" % (pos / (1 << 20)))
+
+    last_report = 0
     for attempt in range(1, tries + 1):
         try:
+            pos = os.path.getsize(partial) if os.path.exists(partial) else 0
             req = urllib.request.Request(url, headers={"User-Agent": "bunny-update-payload"})
             if pos:
                 req.add_header("Range", "bytes=%d-" % pos)
@@ -132,6 +160,7 @@ def download_file(url, dest, size, sha256, tries=4):
                 # A server that ignores Range answers 200 with the whole file;
                 # then we must start over rather than append.
                 if pos and r.status != 206:
+                    log("the channel ignored the resume point; starting the download over")
                     pos = 0
                 h = hashlib.sha256()
                 mode = "ab" if pos else "wb"
@@ -175,10 +204,47 @@ def download_file(url, dest, size, sha256, tries=4):
             os.replace(partial, dest)
             return
         except (URLError, OSError, IOError, RuntimeError) as e:
-            log("download attempt %d failed: %r" % (attempt, e))
-            time.sleep(min(30, 5 * attempt))
-            pos = os.path.getsize(partial) if os.path.exists(partial) else 0
+            wait = min(90, 10 * attempt)
+            reason = getattr(e, "reason", None)
+            if isinstance(e, TimeoutError):
+                log("the connection stalled; your progress is safe on disk; "
+                    "waiting %ds, then resuming" % wait)
+            elif reason is not None and "name resolution" in str(reason):
+                log("the internet looks down right now; your progress is safe "
+                    "on disk; waiting %ds, then trying again" % wait)
+            else:
+                log("download attempt %d failed: %r; waiting %ds, then trying "
+                    "again" % (attempt, e, wait))
+            # Weather, hotspots and satellite links come back after a bit:
+            # wait it out like an OS updater should instead of giving up.
+            time.sleep(wait)
     raise RuntimeError("download failed after %d attempts" % tries)
+
+
+def download_file(url, dest, size, sha256, tries=12):
+    """Resume-capable download into dest.partial, verified against sha256.
+
+    One writer at a time: two updaters appending to the same partial interleave
+    and the checksum rightly fails, which looks like the updater forgetting
+    its progress. The wait is patient on purpose: a flaky link gets minutes of
+    wait-and-resume, not four quick tries and a crash.
+    """
+    lock_path = dest + ".lock"
+    lf = open(lock_path, "w")
+    try:
+        try:
+            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lf.close()
+            log("another download into %s is already running; leaving it be" % dest)
+            return False
+        try:
+            _download_once(url, dest, size, sha256, tries)
+            return True
+        finally:
+            fcntl.flock(lf, fcntl.LOCK_UN)
+    finally:
+        lf.close()
 
 
 def safe_extract(tar_path, dest_dir):
@@ -785,7 +851,7 @@ def install_extras(top, args=None):
         except Exception:
             log("theme system mirror skipped (read-only /usr); home copy is live")
 
-UPDATER_REVISION = 8
+UPDATER_REVISION = 9
 SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
 
 TASKBAR_UNIT = """[Unit]
@@ -1157,7 +1223,10 @@ def main():
         log("verified payload already cached at %s; skipping the download"
             % archive)
     else:
-        download_file(dl_url, archive, payload_size, payload["sha256"])
+        if not download_file(dl_url, archive, payload_size, payload["sha256"]):
+            log("another update is already downloading the payload; try again "
+                "when it finishes")
+            return 0
 
     stage_root = os.path.join(args.state_dir, "stage")
     shutil.rmtree(stage_root, ignore_errors=True)
@@ -1319,8 +1388,11 @@ def main():
                 if bsize:
                     log("fetching Bun Bun's brain model: %.1f MB from the channel"
                         % (bsize / (1 << 20)))
-                download_file(burl, bdest, bsize, bmodel["sha256"])
-                log("brain model installed at %s" % bdest)
+                if not download_file(burl, bdest, bsize, bmodel["sha256"]):
+                    log("another download is running; the brain model stays "
+                        "queued for the next update")
+                else:
+                    log("brain model installed at %s" % bdest)
             except Exception as e:
                 log("brain model fetch failed (she stays on the rules brain "
                     "until the next update): %r" % e)
