@@ -53,6 +53,12 @@ class TTSPipeline:
                  rng: random.Random | None = None):
         self.config = config
         self.backend = backend or detect(config)
+        # Kid register: the approved pitch-up post-pass (SERENA + ~18%,
+        # Ava Dec 14 2026). config.voice_pitch=1.0 turns it off.
+        try:
+            self.pitch = max(0.5, min(1.5, float(getattr(config, "voice_pitch", 1.18))))
+        except (TypeError, ValueError):
+            self.pitch = 1.18
         self.on_spoken = on_spoken
         # Per-mode voice style provider (kid / adult / bedtime); the session
         # wires it, the backend turns it into an instruct string.
@@ -173,7 +179,9 @@ class TTSPipeline:
         raw = wav
         profile = express.profile(item.emotion, item.intensity) if item.emotion else None
         instruct = profile["instruct"] if profile else None
-        if profile and (abs(profile["tempo"] - 1.0) > 1e-3 or profile["breath"] > 0.0):
+        if ((profile and (abs(profile["tempo"] - 1.0) > 1e-3
+                          or profile["breath"] > 0.0))
+                or abs(self.pitch - 1.0) > 1e-3):
             with tempfile.NamedTemporaryFile(dir=self.runtime_dir, suffix=".wav", delete=False) as fh:
                 raw = Path(fh.name)
         params = {}
@@ -197,8 +205,10 @@ class TTSPipeline:
                 self.stats["failed"] += 1
                 return
             if raw != wav:
-                shaped = dsp.shape(raw, wav, tempo=profile["tempo"],
-                                   breath=profile["breath"])
+                shaped = dsp.shape(raw, wav,
+                                   tempo=profile["tempo"] if profile else 1.0,
+                                   breath=profile["breath"] if profile else 0.0,
+                                   pitch=self.pitch)
                 if not shaped:
                     LOG.debug("dsp post-pass skipped; playing the raw take")
             self._play(wav)
@@ -218,7 +228,7 @@ class TTSPipeline:
         with tempfile.NamedTemporaryFile(dir=self.runtime_dir, suffix=".wav", delete=False) as fh:
             wav = Path(fh.name)
         try:
-            if not dsp.shape(source, wav, tempo=jitter):
+            if not dsp.shape(source, wav, tempo=jitter, pitch=self.pitch):
                 return False
             self._play(wav)
             return True

@@ -58,6 +58,8 @@ class AgentConfig:
     curiosity_max_per_week: int = 0  # 0 = unlimited (Ava's ask, Nov 17 2026); set a number to cap questions per rolling week
     piper_model: Path | None = None
     voice_bank: Path | None = None  # pre-rendered v2 voice bank; auto-found when None
+    voice_pitch: float = 1.18       # kid register: pitch-up post-pass (SERENA + ~18%,
+                                    # Ava approved Dec 14 2026); 1.0 = off
     tick_seconds: float = 4.0
     max_utterance_chars: int = 180
     log_level: str = "INFO"
@@ -139,6 +141,7 @@ def load_config(settings_file: Path | None = None,
                                     cfg.memory_enabled),
         tts_backend=str(pick("tts_backend", cfg.tts_backend)),
         voice_bank=_optional_path(pick("voice_bank", None)),
+        voice_pitch=float(pick("voice_pitch", cfg.voice_pitch)),
         mic_enabled=_coerce_bool(pick("mic_enabled", cfg.mic_enabled), cfg.mic_enabled),
         mic_push_to_talk=_coerce_bool(pick("mic_push_to_talk", cfg.mic_push_to_talk),
                                       cfg.mic_push_to_talk),
@@ -179,6 +182,11 @@ def load_config(settings_file: Path | None = None,
         cfg = replace(cfg, piper_model=Path(env["BUNBUN_PIPER_MODEL"]))
     if "BUNBUN_VOICE_BANK" in env:
         cfg = replace(cfg, voice_bank=Path(env["BUNBUN_VOICE_BANK"]))
+    if "BUNBUN_VOICE_PITCH" in env:
+        try:
+            cfg = replace(cfg, voice_pitch=float(env["BUNBUN_VOICE_PITCH"]))
+        except ValueError:
+            pass
     if "BUNBUN_LOG_LEVEL" in env:
         cfg = replace(cfg, log_level=env["BUNBUN_LOG_LEVEL"])
     if "BUNBUN_DISABLE" in env:
