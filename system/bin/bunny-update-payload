@@ -174,7 +174,7 @@ def download_file(url, dest, size, sha256, tries=4):
                 continue
             os.replace(partial, dest)
             return
-        except (URLError, OSError, IOError) as e:
+        except (URLError, OSError, IOError, RuntimeError) as e:
             log("download attempt %d failed: %r" % (attempt, e))
             time.sleep(min(30, 5 * attempt))
             pos = os.path.getsize(partial) if os.path.exists(partial) else 0
