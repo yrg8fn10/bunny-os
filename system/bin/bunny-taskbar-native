@@ -170,12 +170,24 @@ def plasma_major() -> int:
 def adapt_plasmoid_for_plasma(dst: Path, major: int) -> None:
     """Shape the installed plasmoid for the Plasma generation in place.
 
-    The repo ships the Plasma 5 form. On Plasma 6 two things change:
-    the org.kde.plasma.core QML module lost its version suffix, and the
-    declarativeappletscript script engine is gone (Plasma 6 loads
-    contents/ui/main.qml directly). Rewriting at install keeps one source
-    that works on both. Ownership is restored so plasmashell can still
-    rewrite its own copy.
+    The repo ships the Plasma 5 form. On Plasma 6 four things change
+    (KDE's official KF6 porting guide, develop.kde.org):
+
+    1. The root QML object MUST be a PlasmoidItem; Plasma 5 allowed any Item.
+       A plain-Item applet does not load as a working panel widget.
+    2. metadata.json MUST carry "X-Plasma-API-Minimum-Version": "6.0".
+       Without it plasmashell 6 assumes the applet is Plasma-5-only and
+       never offers it at all - the Dec 14 "still not working" report.
+    3. The X-Plasma-API and X-Plasma-MainScript entries go away (Plasma 6
+       loads contents/ui/main.qml directly).
+    4. QML module imports lose their version suffixes (org.kde.plasma.core
+       and org.kde.plasma.plasmoid; QtQuick keeps its versions, the guide's
+       own Qt6 example keeps QtQuick 2.15).
+
+    PlasmaCore.ToolTipArea, PlasmaCore.Dialog and PlasmaCore.Types survive
+    in Plasma 6 (not in the guide's replacement table), so they stay.
+    Rewriting at install keeps one source that works on both generations.
+    Ownership is restored so plasmashell can still rewrite its own copy.
     """
     dst = Path(dst)
     if major >= 6:
@@ -185,6 +197,11 @@ def adapt_plasmoid_for_plasma(dst: Path, major: int) -> None:
             text = text.replace(
                 "import org.kde.plasma.core 2.0 as PlasmaCore",
                 "import org.kde.plasma.core as PlasmaCore")
+            text = text.replace(
+                "import org.kde.plasma.plasmoid 2.0",
+                "import org.kde.plasma.plasmoid")
+            text = re.sub(r"^Item \{", "PlasmoidItem {", text, count=1,
+                          flags=re.M)
             qml.write_text(text)
             keep_user_owner(qml)
         meta = dst / "metadata.json"
@@ -193,11 +210,23 @@ def adapt_plasmoid_for_plasma(dst: Path, major: int) -> None:
                 data = json.loads(meta.read_text(errors="replace"))
             except Exception:  # noqa: BLE001
                 data = None
-            if isinstance(data, dict) and "X-Plasma-API" in data:
-                data.pop("X-Plasma-API", None)
-                meta.write_text(json.dumps(data, indent=4) + "\n")
-                keep_user_owner(meta)
-        log("plasmoid shaped for Plasma 6 (unversioned core import, no script-engine key)")
+            if isinstance(data, dict):
+                changed = False
+                for key in ("X-Plasma-API", "X-Plasma-MainScript"):
+                    if key in data:
+                        data.pop(key, None)
+                        changed = True
+                if data.get("X-Plasma-API-Minimum-Version") != "6.0":
+                    data["X-Plasma-API-Minimum-Version"] = "6.0"
+                    changed = True
+                kplugin = data.get("KPlugin")
+                if isinstance(kplugin, dict) and "ServiceTypes" in kplugin:
+                    kplugin.pop("ServiceTypes", None)
+                    changed = True
+                if changed:
+                    meta.write_text(json.dumps(data, indent=4) + "\n")
+                    keep_user_owner(meta)
+        log("plasmoid shaped for Plasma 6 (PlasmoidItem root, unversioned imports, minimum-version metadata)")
     elif major == 5:
         log("plasmoid kept in Plasma 5 form")
     else:
