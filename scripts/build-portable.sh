@@ -206,8 +206,8 @@ PIPER_SHA256="a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992"
 # L2-Arctic (Zhao et al., Interspeech 2018), license CC BY-NC 4.0 - fine for
 # personal use; re-check before any commercial redistribution.
 VOICE_DIR_URL="https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/l2arctic/medium"
-VOICE_MODEL_SHA256="d89f6f124bf1e7735b2179d2141b8001c3e19169d5e743ed6e35624f4c76f044"
-VOICE_JSON_SHA256="a97e2ba653e9efcdc1bdcec64a398c8beb19ae5e8dfdbfe4ad6841983e56c07c"
+VOICE_MODEL_SHA256="b4151211fd27529fd433618f907c84a63cb22694dc3512b1b8f50a1205dc1bd3"
+VOICE_JSON_SHA256="b2be56151b1a3c6252436a92479a579432d78f85561e04df7d9d91540f6dd2c6"
 command -v curl >/dev/null || die "curl is needed to fetch the voice"
 mkdir -p "${VOICE_CACHE}"
 sha_ok() { echo "$2  $1" | (cd "$(dirname "$1")" && sha256sum -c - >/dev/null 2>&1); }
