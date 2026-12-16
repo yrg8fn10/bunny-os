@@ -367,7 +367,19 @@ def stop_browser_leftovers(user: str, uid: int) -> None:
             subprocess.run(["pkill", "-f", pattern], capture_output=True)
 
 
+def gamescope_live(user: str) -> bool:
+    """True when the gamescope session is live for this user (Game Mode)."""
+    try:
+        return subprocess.run(["pgrep", "-u", user, "-x", "gamescope"],
+                              capture_output=True, timeout=10).returncode == 0
+    except Exception:
+        return False
+
+
 def restart_plasmashell(user: str, uid: int) -> None:
+    if gamescope_live(user):
+        log("Game Mode is live; the panel picks Bun Bun up at the next Desktop Mode login")
+        return
     if os.geteuid() == 0 and uid:
         proc = subprocess.run(
             ["runuser", "-u", user, "--", "env",

@@ -7,7 +7,8 @@ Wants=pipewire.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /opt/bunbun/bunbun/service.py --port 8422 --data-dir %h/.local/share/bunbun
+WorkingDirectory=/opt/bunbun
+ExecStart=/usr/bin/python3 -m bunbun.service --port 8422 --data-dir %h/.local/share/bunbun
 Environment=PYTHONUNBUFFERED=1
 Environment=BUNBUN_LOCAL_ONLY=1
 Restart=on-failure

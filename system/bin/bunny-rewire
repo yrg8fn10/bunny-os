@@ -194,8 +194,7 @@ if [[ -z "${DESTDIR}" && -x "${BIN}/bunny-taskbar" ]]; then
     rtd="/run/user/${uid}"
     [[ -d "$rtd" ]] || continue
     if command -v pgrep >/dev/null 2>&1 && pgrep -u "$user" -x gamescope >/dev/null 2>&1; then
-      info "Game Mode live for ${user}; the dock waits for Desktop Mode"
-      continue
+      info "Game Mode live for ${user}; panel wiring still runs, the plasmashell bounce defers itself"
     fi
     if runuser -u "$user" -- env "XDG_RUNTIME_DIR=${rtd}" \
         systemctl --user daemon-reload >/dev/null 2>&1 \
