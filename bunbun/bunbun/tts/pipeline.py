@@ -235,6 +235,11 @@ class TTSPipeline:
         finally:
             wav.unlink(missing_ok=True)
 
+    def play_wav(self, wav: Path, priority: int = 50) -> None:
+        """Play an approved voice-bank take directly: no synthesis, interruptible."""
+        self.interrupt()
+        self._play(Path(wav))
+
     def _announce(self, text: str, item: Utterance, clip: str | None = None) -> None:
         if not self.on_spoken:
             return

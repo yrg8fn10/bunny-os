@@ -1,0 +1,76 @@
+{
+  "kind": "bunbun-official-voice",
+  "approved_by": "Ava (Osagon Research)",
+  "approved": "batch 1 Dec 16 ~8:53 PM ET; batches 3-4 Dec 17 ~8:37 AM ET",
+  "events": {
+    "morning": {
+      "takes": [
+        "official_morning_01.wav",
+        "official_morning_02.wav"
+      ],
+      "text": "Good morning! The sun is up, and it's a brand new day!"
+    },
+    "low_power": {
+      "takes": [
+        "official_lowpower_01.wav",
+        "official_lowpower_02.wav"
+      ],
+      "text": "Uh oh... my power's getting low. Can you plug me in? I'll be super quick, promise!"
+    },
+    "task_done": {
+      "takes": [
+        "official_taskdone_01.wav",
+        "official_taskdone_02.wav"
+      ],
+      "text": "Task complete! We did it! High five!"
+    },
+    "curious": {
+      "takes": [
+        "official_curious_01.wav",
+        "official_curious_02.wav"
+      ],
+      "text": "Ooh, what does this do? Can I look? Can I, can I?"
+    },
+    "dozy": {
+      "takes": [
+        "official_dozy_01.wav"
+      ],
+      "text": "Mmm... just resting my eyes... a little bit longer..."
+    },
+    "excited": {
+      "takes": [
+        "official_excited_01.wav"
+      ],
+      "text": "Yes! We did it!"
+    },
+    "surprised": {
+      "takes": [
+        "official_surprised_01.wav"
+      ],
+      "text": "Whoa! What was that?!"
+    },
+    "comfort": {
+      "takes": [
+        "official_comfort_01.wav"
+      ],
+      "text": "Aww... it's okay. I'm right here."
+    },
+    "playtime": {
+      "takes": [
+        "official_playtime_01.wav"
+      ],
+      "text": "Ooh, playtime! Can we play? Can we, can we?"
+    },
+    "snack": {
+      "takes": [
+        "official_snack_01.wav"
+      ],
+      "text": "Mmm, snack time! Nom nom nom!"
+    }
+  },
+  "hum": {
+    "idle_loop": "hum_idle_loop.wav",
+    "caught": "hum_caught_01.wav"
+  },
+  "no_more_cuts": true
+}
