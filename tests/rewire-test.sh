@@ -80,6 +80,36 @@ grep -q "steam -tenfoot -systemcompat" "$tmp/root/var/lib/bunny/return-to-gaming
   && t ok "a Steam update is re-read on the next rewire (fallback stays current)" \
   || t no "fallback re-read on update"
 
+# Bazzite-shaped steam.desktop: Valve's copy ships NO ReturnToGamingMode
+# action at all. The shadow must ADD the action (button exists and works)
+# with steam -tenfoot saved as the fallback, never leave the button missing.
+cat >"$tmp/root/usr/share/applications/steam.desktop" <<'EOF'
+[Desktop Entry]
+Name=Steam
+Exec=/usr/bin/steam %U
+EOF
+DESTDIR="$tmp/root" BIN="$tmp/bin/taskbar" LIB="$tmp/lib" APPS="$R3APPS" \
+  bash system/bin/bunny-rewire >"$tmp/out5.log" 2>&1
+grep -q "shadowed with the action added" "$tmp/out5.log" \
+  && t ok "rewire adds the gaming-mode action when Valve's copy has none" \
+  || t no "action-added shadowing"
+grep -q 'Exec=.*bunny-return-to-gaming' "$tmp/root/$R3APPS/steam.desktop" \
+  && t ok "added action points at the bunny button script" \
+  || t no "added action exec"
+grep -q '^Actions=.*ReturnToGamingMode' "$tmp/root/$R3APPS/steam.desktop" \
+  && t ok "added action is listed under Actions= (launchers show the button)" \
+  || t no "Actions= listing"
+[[ "$(cat "$tmp/root/var/lib/bunny/return-to-gaming-orig" 2>/dev/null)" == "steam -tenfoot" ]] \
+  && t ok "steam -tenfoot saved as fallback when nothing was captured" \
+  || t no "added-action fallback capture"
+# Re-run on the same missing-action source: the shadow regenerates from the
+# live copy, so the action section must appear exactly once.
+DESTDIR="$tmp/root" BIN="$tmp/bin/taskbar" LIB="$tmp/lib" APPS="$R3APPS" \
+  bash system/bin/bunny-rewire >/dev/null 2>&1
+[[ "$(grep -c '\[Desktop Action ReturnToGamingMode\]' "$tmp/root/$R3APPS/steam.desktop")" == "1" ]] \
+  && t ok "added action stays single on re-runs (idempotent)" \
+  || t no "added action idempotency"
+
 ui="$tmp/ui"; mkdir -p "$ui"; echo '<html></html>' > "$ui/index.html"
 python3 system/bin/bunny-taskbar --serve-only --port 8449 --ui "$ui" >"$tmp/tb1.log" 2>&1 &
 pid=$!

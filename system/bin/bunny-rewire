@@ -78,7 +78,37 @@ if [[ -f "$STEAM_DESKTOP_SRC" ]]; then
     chmod 0644 "${DESTDIR}${APPS}/steam.desktop" 2>/dev/null || true
     info "return-to-gaming: steam.desktop shadowed (button opens Game Hub, Valve fallback saved)"
   else
-    warn "return-to-gaming: no ReturnToGamingMode action in steam.desktop; button left as Valve shipped it"
+    # Some builds (Bazzite among them) ship a steam.desktop with no
+    # ReturnToGamingMode action at all: nothing to shadow, and the button
+    # does not even exist. Own the button outright: shadow with a copy that
+    # ADDS the action pointing here, list it under Actions= so launchers
+    # show it, and save Valve's standard big-picture command as the
+    # fallback. The shadow is always re-derived from the live /usr copy, so
+    # a Steam package update is re-read, never duplicated.
+    fallback_exec="steam -tenfoot"
+    printf '%s\n' "$fallback_exec" >"${DESTDIR}/var/lib/bunny/return-to-gaming-orig"
+    chmod 0600 "${DESTDIR}/var/lib/bunny/return-to-gaming-orig" 2>/dev/null || true
+    awk -v repl="${BIN}/bunny-return-to-gaming" '
+      /^\[Desktop Entry\]/ {in_entry=1; print; next}
+      in_entry && /^\[/ {in_entry=0}
+      in_entry && /^Actions=/ && !actions_done {
+        if ($0 !~ /ReturnToGamingMode/) { $0 = $0 "ReturnToGamingMode;" }
+        print; actions_done=1; next
+      }
+      in_entry && !actions_done && /^Name=/ {
+        print "Actions=ReturnToGamingMode;"
+        actions_done=1
+      }
+      {print}
+      END {
+        print ""
+        print "[Desktop Action ReturnToGamingMode]"
+        print "Name=Return to Gaming Mode"
+        print "Exec=" repl
+      }
+    ' "$STEAM_DESKTOP_SRC" >"${DESTDIR}${APPS}/steam.desktop"
+    chmod 0644 "${DESTDIR}${APPS}/steam.desktop" 2>/dev/null || true
+    info "return-to-gaming: steam.desktop shadowed with the action added (button opens Game Hub, Valve big-picture fallback saved)"
   fi
 fi
 
