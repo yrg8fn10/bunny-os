@@ -21,6 +21,9 @@ export function render(root, ctx) {
   const line = bunbun.line || 'Hi hi! I am Bun Bun. I watch the game, keep notes, and try very hard not to spoil the good bits.';
   const s = (key, fallback) => setting(state, key, fallback);
   const chat = Array.isArray(bunbun.chat) ? bunbun.chat : [];
+  const pairing = bunbun.pairing || {};
+  const pairCode = pairing.code || '······';
+  const pairChip = pairing.code ? (pairing.paired ? 'paired' : 'waiting for your phone') : 'her bridge has no code yet';
   const draft = String(state.bunbunChatDraft || '');
 
   const active = coop.active;
@@ -53,6 +56,16 @@ export function render(root, ctx) {
         </div>
       </div>
     </section>
+    <section class="card card--pair">
+      <div class="card__head">
+        <h2 class="card__title">Link her to your phone</h2>
+        <span class="chip chip--ghost">${esc(pairChip)}</span>
+      </div>
+      <p class="card__text">Open the Bun Bun app on your phone, tap <em>Link her to the deck</em>, and type these six digits:</p>
+      <div class="pair-code">${esc(pairCode)}</div>
+      <p class="card__hint">She mints a fresh code for each phone, so this one is one-time.</p>
+    </section>
+
 
     <section class="panel bunbun-chat" aria-label="Chat with Bun Bun">
       <div class="section__title">Chat with Bun Bun</div>

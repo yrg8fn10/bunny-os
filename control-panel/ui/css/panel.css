@@ -621,3 +621,10 @@ button.platform { text-align: left; }
 .chat-log__compose { display: flex; gap: 8px; }
 .chat-log__input { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; }
 .chat-log__input:focus { outline: 2px solid var(--pink-soft); outline-offset: 1px; }
+
+/* Link her to your phone (companion pairing) */
+.card--pair .pair-code {
+  font: 700 2.8rem/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.35em;
+  margin: 0.4rem 0 0.2rem;
+}

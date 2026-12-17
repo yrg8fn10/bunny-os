@@ -38,7 +38,7 @@ const state = {
   settings: {},
   library: null,
   libraryFilter: 'all',
-  bunbun: { online: false, status: null, line: '', chat: [] },
+  bunbun: { online: false, status: null, line: '', chat: [], pairing: null },
   connection: { mode: 'mock', label: 'Offline preview' },
   busy: false,
 };
@@ -262,7 +262,8 @@ async function loadAgent({ quiet = true } = {}) {
     state.bunbun.line = 'Hi hi! I am Bun Bun. Ask me for a hint whenever you like.';
   }
   paintChrome();
-  if (!quiet && state.view === 'bunbun') renderView();
+    try { state.bunbun.pairing = await api.companionPairing(); } catch { state.bunbun.pairing = null; }
+if (!quiet && state.view === 'bunbun') renderView();
 }
 
 function onAgentEvent(event) {

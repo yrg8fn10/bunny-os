@@ -233,6 +233,8 @@ export function createMockBackend() {
     await wait(cmd === 'library' ? 420 : 180);
     switch (cmd) {
       case 'ping':
+      case 'companion-pairing':
+        return { code: '424242', paired: false };
         return { pong: true, version: '0.2.0-mock' };
       case 'status':
         return status();

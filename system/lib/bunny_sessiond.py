@@ -683,7 +683,7 @@ def is_authorized(uid: int) -> bool:
 # Command layer
 # ---------------------------------------------------------------------------
 class BunnyService:
-    READ_COMMANDS = {"ping", "status", "get-settings", "library", "help"}
+    READ_COMMANDS = {"ping", "status", "get-settings", "library", "help", "companion-pairing"}
     ADMIN_COMMANDS = {
         "set-settings", "set-mode", "switch-mode", "launch", "power",
         "agent", "input-agent", "installer", "update", "update-status",
@@ -761,6 +761,28 @@ class BunnyService:
         LOG.info("audit %s", line.strip())
 
     # -- read ---------------------------------------------------------------
+    def cmd_companion_pairing(self, _args: dict[str, Any]) -> dict[str, Any]:
+        """The live one-time link code her companion bridge minted, for the
+        deck's own panel to show (the phone types it in). Read-only: the
+        bridge itself mints and rotates codes; a fresh phone pairs once,
+        then the code rotates for the next one."""
+        import os as _os
+        import pathlib as _pl
+        base = _os.environ.get("BUNBUN_BRIDGE_STATE") or _os.environ.get("XDG_STATE_HOME") \
+            or str(_pl.Path.home() / ".local" / "state")
+        state_dir = _pl.Path(base) / "bunbun-bridge"
+        code = None
+        try:
+            code = (state_dir / "pairing-code").read_text(encoding="utf-8").strip() or None
+        except OSError:
+            code = None
+        paired = False
+        try:
+            paired = bool((state_dir / "session-token").read_text(encoding="utf-8").strip())
+        except OSError:
+            paired = False
+        return {"code": code, "paired": paired}
+
     def cmd_ping(self, _args: dict[str, Any]) -> dict[str, Any]:
         return {"pong": True, "version": VERSION}
 
