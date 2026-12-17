@@ -559,6 +559,38 @@ EOF
   fi
 fi
 
+# --- 3c-bis. the companion bridge user service -----------------------------------
+#  Bun Bun in your pocket: the phone pairs to this over the home network while
+#  her brain stays on the Deck. Loopback agent, LAN bridge, nothing leaves home.
+if [[ -f "${DESTDIR}${AGENT_DIR}/bunbun/companion_bridge.py" ]]; then
+  step "Installing bunny-bridge.service (the pocket bridge)"
+  put "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-bridge.service" <<EOF
+[Unit]
+Description=Bun Bun companion bridge (phone presence, home network only)
+Documentation=file://${PREFIX}/share/doc/bunny-os/BUNBUN.md
+After=bunny-bunbun.service
+
+[Service]
+WorkingDirectory=${AGENT_DIR}
+ExecStart=/usr/bin/python3 -m bunbun.companion_bridge --port 8423
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target
+EOF
+  chmod 0644 "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-bridge.service" 2>/dev/null || true
+  if [[ -n "${DESTDIR}" ]]; then
+    info "[destdir] bridge unit installed, systemctl not run"
+  elif [[ -n "${BUNNY_INSTALL_IMAGE:-}" ]]; then
+    run install -d -m 0755 "/etc/systemd/user/default.target.wants"
+    run ln -sfn "${PREFIX}/lib/systemd/user/bunny-bridge.service" "/etc/systemd/user/default.target.wants/bunny-bridge.service"
+    info "bridge   : enabled for every future login (port 8423)"
+  else
+    run systemctl --global enable bunny-bridge.service || warn "could not enable bunny-bridge.service globally"
+  fi
+fi
+
 # --- 2e. the native presence layer (bunhud) -------------------------------------
 BUNHUD_DIR="${LIB}/bunhud"
 if [[ -f "${HERE}/bunhud/bunhud.py" ]]; then

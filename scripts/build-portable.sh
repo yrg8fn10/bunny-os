@@ -405,7 +405,7 @@ for _f in bin/bunny-taskbar bin/bunny-rewire bin/bunny-selftest bin/bunny-upgrad
           bin/bunny-dock-display \
           decky-theme/bunny-cute/theme.json decky-theme/bunny-cute/shared.css \
           python/bin/python3 \
-          agent/bunbun/service.py; do
+          agent/bunbun/service.py agent/bunbun/companion_bridge.py; do
   [[ -e "${STAGE}/${_f}" ]] || die "payload is missing ${_f}"
 done
 
