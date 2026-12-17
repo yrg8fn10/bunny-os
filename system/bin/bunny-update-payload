@@ -925,6 +925,31 @@ TimeoutStopSec=10s
 WantedBy=default.target
 """
 
+WALLPAPER_UNIT = """[Unit]
+Description=Bunny OS day/night wallpaper pick (bunny-desktop-theme)
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%(bin)s/bunny-desktop-theme
+
+[Install]
+WantedBy=default.target
+"""
+
+WALLPAPER_TIMER_UNIT = """[Unit]
+Description=Flip the Bunny OS wallpaper at 06:00 (day) and 18:00 (night)
+
+[Timer]
+OnCalendar=*-*-* 06:00:00
+OnCalendar=*-*-* 18:00:00
+Persistent=true
+Unit=bunny-wallpaper.service
+
+[Install]
+WantedBy=timers.target
+"""
+
 SELTEST_UNIT = """[Unit]
 Description=Bunny OS boot self-test (Game Mode theme, taskbar, overlay, Serena voice)
 After=multi-user.target
@@ -1695,6 +1720,42 @@ def main():
                     deck.pw_name, tail[-1] if tail else ("rc=%d" % proc.returncode)))
         except Exception as e:
             log("dock-display wiring skipped: %r" % e)
+
+        # Day/night wallpaper flip (Ava, permanent): the theme helper picks the
+        # right art each run; this user timer flips it live at 06:00 and 18:00.
+        # No toggle by design: the flip is part of the look, not a setting.
+        try:
+            if args.staging:
+                raise RuntimeError("staging run: no systemd changes")
+            os.makedirs("/etc/systemd/user", exist_ok=True)
+            with open("/etc/systemd/user/bunny-wallpaper.service", "w") as f:
+                f.write(WALLPAPER_UNIT % {"bin": args.bin_dir})
+            with open("/etc/systemd/user/bunny-wallpaper.timer", "w") as f:
+                f.write(WALLPAPER_TIMER_UNIT)
+            subprocess.run(["systemctl", "--global", "enable",
+                            "bunny-wallpaper.timer"],
+                           capture_output=True, timeout=30)
+            subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                            "XDG_RUNTIME_DIR=" + rtd, "systemctl", "--user",
+                            "daemon-reload"], capture_output=True, timeout=30)
+            subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                            "XDG_RUNTIME_DIR=" + rtd, "systemctl", "--user",
+                            "enable", "--now", "bunny-wallpaper.timer"],
+                           capture_output=True, timeout=30)
+            proc = subprocess.run(["runuser", "-u", deck.pw_name, "--", "env",
+                                   "XDG_RUNTIME_DIR=" + rtd, "systemctl",
+                                   "--user", "start",
+                                   "bunny-wallpaper.service"],
+                                  capture_output=True, text=True, timeout=60)
+            if proc.returncode == 0:
+                log("day/night wallpaper flip armed for %s (06:00 day, 18:00 night)"
+                    % deck.pw_name)
+            else:
+                tail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
+                log("wallpaper service start failed for %s: %s" % (
+                    deck.pw_name, tail[-1] if tail else ("rc=%d" % proc.returncode)))
+        except Exception as e:
+            log("day/night wallpaper flip skipped: %r" % e)
 
     # Boot self-test: ships in the payload, lands next to the other helpers,
     # and runs once at every boot so a missing theme or overlay is caught.

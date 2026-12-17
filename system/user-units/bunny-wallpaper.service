@@ -1,0 +1,10 @@
+[Unit]
+Description=Bunny OS day/night wallpaper pick (bunny-desktop-theme)
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bunny-desktop-theme
+
+[Install]
+WantedBy=default.target

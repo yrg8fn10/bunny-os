@@ -1,0 +1,11 @@
+[Unit]
+Description=Flip the Bunny OS wallpaper at 06:00 (day) and 18:00 (night)
+
+[Timer]
+OnCalendar=*-*-* 06:00:00
+OnCalendar=*-*-* 18:00:00
+Persistent=true
+Unit=bunny-wallpaper.service
+
+[Install]
+WantedBy=timers.target

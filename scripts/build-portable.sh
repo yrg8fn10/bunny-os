@@ -156,6 +156,7 @@ mkdir -p "${STAGE}/wallpaper"
 cp -a "${ROOT}/assets/wallpaper/bunny-glow.png" "${STAGE}/wallpaper/bunny-glow.png"
 [[ -f "${ROOT}/assets/wallpaper/bunny-desktop.png" ]] && cp -a "${ROOT}/assets/wallpaper/bunny-desktop.png" "${STAGE}/wallpaper/bunny-desktop.png"
 [[ -f "${ROOT}/assets/wallpaper/bunny-game-mode.png" ]] && cp -a "${ROOT}/assets/wallpaper/bunny-game-mode.png" "${STAGE}/wallpaper/bunny-game-mode.png"
+[[ -f "${ROOT}/assets/wallpaper/bunny-desktop-day.png" ]] && cp -a "${ROOT}/assets/wallpaper/bunny-desktop-day.png" "${STAGE}/wallpaper/bunny-desktop-day.png"
 for wp in kidmode-morning kidmode-night kidmode-clouds; do
   [[ -f "${ROOT}/assets/wallpaper/${wp}.png" ]] && cp -a "${ROOT}/assets/wallpaper/${wp}.png" "${STAGE}/wallpaper/${wp}.png"
 done

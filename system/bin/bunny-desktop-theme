@@ -9,16 +9,28 @@
 # =============================================================================
 set -uo pipefail
 
-# Preferred order: the approved pastel desktop art first, then the older set.
+# Day/night wallpaper (permanent by design, Ava's rule: no off switch). The
+# desktop art follows the clock: day runs 06:00-17:59, night takes over at 18:00.
 WALLPAPER=""
-for _d in /usr/share/backgrounds/bunny-os /var/lib/bunny/os/wallpapers; do
-  for _n in bunny-desktop.png bunny-glow.png bunny-meadow.png; do
-    if [[ -f "${_d}/${_n}" ]]; then
-      WALLPAPER="${_d}/${_n}"
-      break 2
-    fi
+WALLPAPER_MODE="night"
+pick_wallpaper() {
+  for _d in /usr/share/backgrounds/bunny-os /var/lib/bunny/os/wallpapers; do
+    for _n in "$@"; do
+      if [[ -f "${_d}/${_n}" ]]; then
+        WALLPAPER="${_d}/${_n}"
+        return 0
+      fi
+    done
   done
-done
+  return 1
+}
+_hour="$(date +%H)"
+if (( 10#${_hour} >= 6 && 10#${_hour} < 18 )); then
+  WALLPAPER_MODE="day"
+  pick_wallpaper bunny-desktop-day.png bunny-desktop.png bunny-glow.png bunny-meadow.png
+else
+  pick_wallpaper bunny-desktop.png bunny-glow.png bunny-meadow.png
+fi
 ACCENT="255,179,217"
 STATE_DIR="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/bunny"
 LOG_FILE="${STATE_DIR}/desktop-theme.log"
@@ -41,7 +53,7 @@ if command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
   for _ in $(seq 1 20); do
     if plasma-apply-wallpaperimage "${WALLPAPER}" >/dev/null 2>&1; then
       applied=1
-      log "wallpaper applied"
+      log "wallpaper applied (${WALLPAPER_MODE} mode)"
       break
     fi
     sleep 1

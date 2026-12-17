@@ -172,6 +172,10 @@ if [[ -f "${HERE}/wallpaper/bunny-desktop.png" ]]; then
   run install -m 0644 "${HERE}/wallpaper/bunny-desktop.png" "${DESTDIR}/usr/share/backgrounds/bunny-os/bunny-desktop.png"
   info "wallpaper: /usr/share/backgrounds/bunny-os/bunny-desktop.png"
 fi
+if [[ -f "${HERE}/wallpaper/bunny-desktop-day.png" ]]; then
+  run install -m 0644 "${HERE}/wallpaper/bunny-desktop-day.png" "${DESTDIR}/usr/share/backgrounds/bunny-os/bunny-desktop-day.png"
+  info "wallpaper: /usr/share/backgrounds/bunny-os/bunny-desktop-day.png (day mode art)"
+fi
 if [[ -f "${HERE}/wallpaper/bunny-game-mode.png" ]]; then
   run install -m 0644 "${HERE}/wallpaper/bunny-game-mode.png" "${DESTDIR}/usr/share/backgrounds/bunny-os/bunny-game-mode.png"
   info "wallpaper: /usr/share/backgrounds/bunny-os/bunny-game-mode.png"
@@ -557,6 +561,49 @@ EOF
   else
     run systemctl --global enable bunny-bunbun.service || warn "could not enable bunny-bunbun.service globally"
   fi
+fi
+
+# --- 3c-day. the day/night wallpaper flip ---------------------------------------
+# Permanent by design (Ava): the wallpaper follows the clock, 06:00 day and
+# 18:00 night. The theme helper picks the right art on every run; the timer
+# flips it live mid-session. There is no toggle on purpose.
+step "Installing the day/night wallpaper flip (06:00 day, 18:00 night)"
+run install -d -m 0755 "${DESTDIR}${PREFIX}/lib/systemd/user"
+put "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-wallpaper.service" <<EOF
+[Unit]
+Description=Bunny OS day/night wallpaper pick (bunny-desktop-theme)
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bunny-desktop-theme
+
+[Install]
+WantedBy=default.target
+EOF
+chmod 0644 "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-wallpaper.service" 2>/dev/null || true
+put "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-wallpaper.timer" <<EOF
+[Unit]
+Description=Flip the Bunny OS wallpaper at 06:00 (day) and 18:00 (night)
+
+[Timer]
+OnCalendar=*-*-* 06:00:00
+OnCalendar=*-*-* 18:00:00
+Persistent=true
+Unit=bunny-wallpaper.service
+
+[Install]
+WantedBy=timers.target
+EOF
+chmod 0644 "${DESTDIR}${PREFIX}/lib/systemd/user/bunny-wallpaper.timer" 2>/dev/null || true
+if [[ -n "${DESTDIR}" ]]; then
+  info "[destdir] wallpaper units installed, systemctl not run"
+elif [[ -n "${BUNNY_INSTALL_IMAGE:-}" ]]; then
+  run install -d -m 0755 "/etc/systemd/user/timers.target.wants"
+  run ln -sfn "${PREFIX}/lib/systemd/user/bunny-wallpaper.timer" "/etc/systemd/user/timers.target.wants/bunny-wallpaper.timer"
+  info "wallpaper: day/night flip armed (06:00 and 18:00, permanent)"
+else
+  run systemctl --global enable bunny-wallpaper.timer || warn "could not enable the wallpaper timer"
 fi
 
 # --- 3c-bis. the companion bridge user service -----------------------------------
