@@ -53,7 +53,7 @@ safe_rmrf "${STAGE}"
 mkdir -p "${STAGE}/bin" "${STAGE}/ui" "${STAGE}/docs"
 
 # --- binaries ----------------------------------------------------------------
-for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate bunny-return-to-gaming bunny-dock-display; do
+for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate bunny-return-to-gaming bunny-dock-display bunnyctl; do
   src="${ROOT}/system/bin/${tool}"
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"
@@ -403,7 +403,7 @@ fi
 # payload completeness: check the files, not just the manifest
 for _f in bin/bunny-taskbar bin/bunny-rewire bin/bunny-selftest bin/bunny-upgrade \
           bin/bunny-return-to-gaming bin/bunny-launcher bin/bunny-platform-scan \
-          bin/bunny-dock-display \
+          bin/bunny-dock-display bin/bunnyctl \
           decky-theme/bunny-cute/theme.json decky-theme/bunny-cute/shared.css \
           python/bin/python3 \
           agent/bunbun/service.py agent/bunbun/companion_bridge.py; do
