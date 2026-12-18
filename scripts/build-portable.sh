@@ -53,7 +53,7 @@ safe_rmrf "${STAGE}"
 mkdir -p "${STAGE}/bin" "${STAGE}/ui" "${STAGE}/docs"
 
 # --- binaries ----------------------------------------------------------------
-for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate bunny-return-to-gaming bunny-dock-display bunnyctl; do
+for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate bunny-return-to-gaming bunny-dock-display bunny-session bunnyctl; do
   src="${ROOT}/system/bin/${tool}"
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"
@@ -72,6 +72,24 @@ for tool in bunny-launcher bunny-platform-scan; do
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"
 done
+
+# --- the session brain (bunny-sessiond) ------------------------------------------
+#  The Return to Gaming button, the Control Panel's mode switches and the
+#  phone companion pairing all talk to bunny-sessiond.  Without it staged a
+#  channel deck silently keeps Valve's fallback forever (the Dec 18 bug: the
+#  button "worked" by never reaching our hub at all).
+mkdir -p "${STAGE}/lib" "${STAGE}/units" "${STAGE}/wayland-sessions"
+install -m 0644 "${ROOT}/system/lib/bunny_sessiond.py" "${STAGE}/lib/bunny_sessiond.py"
+install -m 0644 "${ROOT}/system/units/bunny-sessiond.service" "${STAGE}/units/bunny-sessiond.service"
+for sess in "${ROOT}"/system/wayland-sessions/*.desktop; do
+  install -m 0644 "${sess}" "${STAGE}/wayland-sessions/$(basename "${sess}")"
+done
+[[ -f "${STAGE}/lib/bunny_sessiond.py" ]] || die "session brain missing lib/bunny_sessiond.py"
+[[ -f "${STAGE}/units/bunny-sessiond.service" ]] || die "session brain missing units/bunny-sessiond.service"
+[[ -f "${STAGE}/wayland-sessions/bunny-gaming.desktop" ]] || die "session files missing bunny-gaming.desktop"
+[[ -f "${STAGE}/wayland-sessions/bunny-desktop.desktop" ]] || die "session files missing bunny-desktop.desktop"
+[[ -f "${STAGE}/wayland-sessions/bunny-kidmode.desktop" ]] || die "session files missing bunny-kidmode.desktop"
+[[ -x "${STAGE}/bin/bunny-session" ]] || die "session runner missing bin/bunny-session"
 
 # --- web UI ------------------------------------------------------------------
 cp -a "${ROOT}/control-panel/ui/." "${STAGE}/ui/"

@@ -310,6 +310,17 @@ else
   row cssloader WARN "bunny-css-doctor not installed yet"
 fi
 
+# --- the session brain (the Dec 18 button fix) --------------------------------
+if systemctl is-active --quiet bunny-sessiond 2>/dev/null && [[ -S /run/bunny/sessiond.sock ]]; then
+  row sessiond PASS "session brain answering on /run/bunny/sessiond.sock"
+elif systemctl is-enabled --quiet bunny-sessiond 2>/dev/null; then
+  row sessiond WARN "unit enabled but not answering; check journalctl -u bunny-sessiond"
+elif [[ -f /usr/local/lib/bunny/bunny_sessiond.py ]]; then
+  row sessiond WARN "brain lib on disk but the unit is not enabled; sudo systemctl enable --now bunny-sessiond"
+else
+  row sessiond FAIL "session brain missing from this install (update the payload)"
+fi
+
 if ! ( : > "$OUT" ) 2>/dev/null; then
   mkdir -p "$HOME/.cache" 2>/dev/null
   OUT="$HOME/.cache/bunny-selftest.json"

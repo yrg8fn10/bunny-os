@@ -52,6 +52,12 @@ UNIT_DIR="${PREFIX}/lib/systemd/system"
 STATE_DIR="/var/lib/bunny"
 ETC_DIR="/etc/bunny"
 AUTOSTART_DIR="/etc/xdg/autostart"
+# Upgrade detection: was any Bunny OS binary already installed before this run
+# touched anything?  Captured here, before the bin copy below overwrites it.
+# Used to mark first-boot setup complete on channel-updated decks (they never
+# ran the ISO wizard, and a deck in daily use is demonstrably past first boot).
+PRIOR_INSTALL=0
+[[ -e "${DESTDIR}${BIN}/bunny-upgrade" ]] && PRIOR_INSTALL=1
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
@@ -398,6 +404,116 @@ EOF
   fi
 else
   warn "skipping the setup service; run bunny-os-setup by hand for the wizard"
+fi
+
+# --- 3a-bis. the session brain (bunny-sessiond) --------------------------------
+#  Session, settings and power broker: the Return to Gaming button and the
+#  Control Panel ask it to move between Gaming/Desktop/Kid mode, and the phone
+#  companion pairing bookkeeping lives here too.  It never runs until enabled,
+#  and it never touches the boot session until the user explicitly switches
+#  (the engagement marker in bunny_sessiond.py).
+if [[ -f "${HERE}/lib/bunny_sessiond.py" && -f "${HERE}/units/bunny-sessiond.service" ]]; then
+  step "Installing bunny-sessiond (the session brain)"
+  run install -d -m 0755 "${DESTDIR}${LIB}"
+  run install -m 0644 "${HERE}/lib/bunny_sessiond.py" "${DESTDIR}${LIB}/bunny_sessiond.py"
+  info "brain lib   : ${LIB}/bunny_sessiond.py"
+
+  # The daemon trusts uid 0 and the bunny group; the socket is 0660 root:bunny
+  # inside /run/bunny (0755), so the desktop user joins the group to reach it.
+  SERVICE_USER=""
+  if [[ -z "${DESTDIR}" ]]; then
+    if ! getent group bunny >/dev/null 2>&1; then
+      run groupadd -r bunny
+    fi
+    SERVICE_USER="${SUDO_USER:-}"
+    if [[ -z "${SERVICE_USER}" ]] && getent passwd deck >/dev/null 2>&1; then
+      SERVICE_USER=deck
+    fi
+    if [[ -n "${SERVICE_USER}" ]] && getent passwd "${SERVICE_USER}" >/dev/null 2>&1; then
+      if ! id -nG "${SERVICE_USER}" 2>/dev/null | tr ' ' '\n' | grep -qx bunny; then
+        run usermod -aG bunny "${SERVICE_USER}"
+        info "group       : ${SERVICE_USER} joined 'bunny' (takes effect at next login)"
+      fi
+    fi
+  fi
+
+  put "${DESTDIR}${UNIT_DIR}/bunny-sessiond.service" < "${HERE}/units/bunny-sessiond.service"
+  chmod 0644 "${DESTDIR}${UNIT_DIR}/bunny-sessiond.service" 2>/dev/null || true
+  info "unit        : ${UNIT_DIR}/bunny-sessiond.service"
+
+  # The wayland session files: without bunny-gaming.desktop in
+  # /usr/share/wayland-sessions an SDDM autologin into gaming mode is a black
+  # screen, so these ship with the brain, not the ISO.
+  if [[ -d "${HERE}/wayland-sessions" ]]; then
+    run mkdir -p "${DESTDIR}/usr/share/wayland-sessions"
+    for SESS in "${HERE}"/wayland-sessions/*.desktop; do
+      run install -m 0644 "${SESS}" "${DESTDIR}/usr/share/wayland-sessions/$(basename "${SESS}")"
+    done
+    info "sessions    : /usr/share/wayland-sessions (desktop, gaming, kidmode, setup)"
+  fi
+
+  # Default settings, only when none exist: desktop mode, kid mode off. The
+  # daemon deep-merges these over its own DEFAULT_SETTINGS, so a small file is
+  # complete by construction.
+  if [[ ! -f "${DESTDIR}/etc/bunny/settings.json" ]]; then
+    run mkdir -p "${DESTDIR}/etc/bunny"
+    put "${DESTDIR}/etc/bunny/settings.json" <<'EOF'
+{
+  "session": {
+    "default_mode": "desktop",
+    "autologin": true,
+    "desktop_session": "bunny-desktop",
+    "gaming_session": "bunny-gaming",
+    "kidmode_session": "bunny-kidmode"
+  },
+  "kidmode": {
+    "enabled": false
+  },
+  "privacy": {
+    "local_only": true,
+    "telemetry": false
+  }
+}
+EOF
+    info "settings    : /etc/bunny/settings.json (desktop mode, kid mode off)"
+  fi
+
+  # Who the sessions log in as: the human running this upgrade, never the ISO
+  # bootstrap account.
+  if [[ -z "${DESTDIR}" && -n "${SERVICE_USER}" && ! -f "/etc/bunny/session.conf" ]]; then
+    put "/etc/bunny/session.conf" <<EOF
+# Bunny OS session configuration (read by bunny-sessiond and bunny-session).
+BUNNY_USER=${SERVICE_USER}
+EOF
+    info "session conf: BUNNY_USER=${SERVICE_USER}"
+  fi
+
+  # First-boot marker: a channel deck is already past first boot.
+  if [[ -z "${DESTDIR}" && "${PRIOR_INSTALL}" == 1 && ! -f "/var/lib/bunny/.oobe-done" ]]; then
+    run mkdir -p /var/lib/bunny
+    run touch /var/lib/bunny/.oobe-done
+    info "first-boot  : marked complete (deck already in daily use; the wizard stays available)"
+  fi
+
+  if [[ -n "${BUNNY_INSTALL_IMAGE:-}" ]]; then
+    # Image build: enable only; there is no PID 1 to run it yet.
+    run systemctl enable bunny-sessiond.service
+  elif [[ -z "${DESTDIR}" ]]; then
+    run systemctl daemon-reload
+    run systemctl enable --now bunny-sessiond.service
+    if (( DRY_RUN == 0 )); then
+      # Reachable proof over the socket beats "enabled".
+      if "${BIN}/bunnyctl" status >/dev/null 2>&1; then
+        info "sessiond    : answering on /run/bunny/sessiond.sock"
+      else
+        warn "sessiond did not answer yet; check journalctl -u bunny-sessiond"
+      fi
+    fi
+  else
+    info "[destdir] unit installed, systemctl not run"
+  fi
+else
+  warn "sessiond payload pieces missing; the button keeps Valve's fallback"
 fi
 
 # --- 3b. the environment check service ---------------------------------------

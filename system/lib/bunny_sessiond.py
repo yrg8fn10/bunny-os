@@ -106,6 +106,7 @@ class Paths:
     oobe_marker: Path = Path("/var/lib/bunny/.oobe-done")
     oobe_preview_done: Path = Path("/run/bunny/oobe-preview-done")
     oobe_bootstrap: Path = Path("/etc/bunny/oobe-bootstrap")
+    session_engaged: Path = Path("/var/lib/bunny/.session-managed")
     cmdline: Path = Path("/proc/cmdline")
 
 
@@ -220,6 +221,21 @@ class StrSet:
             return value
         if value not in self.values:
             raise Invalid(f"unknown value {value!r}")
+        return value
+
+
+@dataclass(frozen=True)
+class Str:
+    """Free-form string (the missing validator: SPEC referenced it but it was
+    never defined, so importing the daemon died at line 1 of the schema)."""
+
+    allow_empty: bool = True
+
+    def __call__(self, value: Any) -> Any:
+        if not isinstance(value, str):
+            raise Invalid(f"expected string, got {type(value).__name__}")
+        if not self.allow_empty and not value.strip():
+            raise Invalid("expected a non-empty string")
         return value
 
 
@@ -610,6 +626,14 @@ class ModeController:
         with self._lock:
             if mode == self.current_mode() and not self.dry_run:
                 return {"mode": mode, "changed": False, "reason": "already active"}
+
+            # The first explicit switch engages session management on this
+            # machine: until then the daemon never touches the boot session.
+            try:
+                self.paths.session_engaged.parent.mkdir(parents=True, exist_ok=True)
+                self.paths.session_engaged.touch(exist_ok=True)
+            except OSError as exc:
+                LOG.warning("could not mark session management engaged: %s", exc)
 
             result = self.set_default(mode)
             restarted = False
@@ -1236,7 +1260,7 @@ def run_server(paths: Paths, dry_run: bool) -> None:
     if not dry_run:
         try:
             paths.runtime.mkdir(parents=True, exist_ok=True)
-            os.chmod(paths.runtime, 0o750)
+            os.chmod(paths.runtime, 0o755)
             try:
                 os.chown(paths.runtime, 0, grp.getgrnam("bunny").gr_gid)
             except KeyError:
@@ -1252,11 +1276,19 @@ def run_server(paths: Paths, dry_run: bool) -> None:
     for repair in service.settings.check_invariants():
         LOG.warning("settings repair: %s", repair)
     # Re-seed the autologin drop-in so settings.json and SDDM cannot drift
-    # after an upgrade, a manual edit, or an interrupted mode switch.
-    try:
-        service.modes.refresh_sddm()
-    except OSError as exc:
-        LOG.warning("could not refresh the SDDM autologin drop-in: %s", exc)
+    # after an upgrade, a manual edit, or an interrupted mode switch -- but
+    # only once session management is ENGAGED.  On a channel deck (Bazzite
+    # etc.) the distro owns the boot session until the user explicitly asks
+    # Bunny OS to steer (the Return to Gaming button or a panel switch); the
+    # first explicit switch writes the engagement marker.  Without this gate
+    # a fresh sessiond start would silently rewrite a deck's boot session.
+    if dry_run or paths.session_engaged.exists():
+        try:
+            service.modes.refresh_sddm()
+        except OSError as exc:
+            LOG.warning("could not refresh the SDDM autologin drop-in: %s", exc)
+    else:
+        LOG.info("session management not engaged yet; leaving SDDM's boot session alone")
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
