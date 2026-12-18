@@ -1,31 +1,31 @@
 [Colors:Panel]
-BackgroundColor=247,214,224,232
-ForegroundColor=74,35,56
+BackgroundColor=22,14,48,185
+ForegroundColor=237,233,255
 
 [Colors:Window]
-BackgroundNormal=252,240,244,240
-ForegroundNormal=74,35,56
-BackgroundAlternate=240,214,224,232
-ForegroundAlternate=74,35,56
+BackgroundNormal=28,18,58,235
+ForegroundNormal=237,233,255
+BackgroundAlternate=36,24,72,235
+ForegroundAlternate=237,233,255
 
 [Colors:Button]
-BackgroundNormal=252,240,244,240
-ForegroundNormal=74,35,56
-BackgroundAlternate=255,154,191,80
-ForegroundAlternate=74,35,56
+BackgroundNormal=44,30,88,235
+ForegroundNormal=237,233,255
+BackgroundAlternate=91,124,247,220
+ForegroundAlternate=18,12,36
 
 [Colors:Selection]
-BackgroundNormal=255,154,191,220
-ForegroundNormal=74,35,56
+BackgroundNormal=91,124,247,220
+ForegroundNormal=18,12,36
 
 [Colors:Tooltip]
-BackgroundNormal=252,240,244,246
-ForegroundNormal=74,35,56
+BackgroundNormal=22,14,48,240
+ForegroundNormal=237,233,255
 
 [Colors:Complementary]
-BackgroundNormal=247,214,224,232
-ForegroundNormal=74,35,56
+BackgroundNormal=22,14,48,185
+ForegroundNormal=237,233,255
 
 [Colors:Header]
-BackgroundNormal=247,214,224,232
-ForegroundNormal=74,35,56
+BackgroundNormal=22,14,48,185
+ForegroundNormal=237,233,255

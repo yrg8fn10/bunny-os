@@ -23,11 +23,16 @@ Item {
 
     readonly property string apiBase: "http://127.0.0.1:" + serverPort
     property int serverPort: 8433
-    // The bunny palette (bunny-cute v2.2 family).
+    // The bunny palette (bunny-cute v2.2 family) on the galaxy bar.
+    // Bar chrome is Ava's galaxy purple/blue and translucent; the pink stays
+    // on Bun Bun herself (her chip, her bubble, her accents).
     readonly property color bunnyPink: "#FF9ABF"
     readonly property color bunnyPinkSoft: "#F7D6E0"
     readonly property color bunnyInk: "#4A2338"
     readonly property color bunnyMint: "#8FBFAF"
+    readonly property color galaxyInk: "#EDE9FF"
+    readonly property color galaxyBlue: "#8FA8FF"
+    readonly property color galaxyPurple: "#B48FFF"
 
     implicitWidth: row.implicitWidth + 2 * 4
     implicitHeight: row.implicitHeight + 2 * 2
@@ -111,7 +116,7 @@ Item {
             }
         }
 
-        Rectangle { width: 1; height: parent.height - 10; color: "#E5C7D4"; opacity: 0.7 }
+        Rectangle { width: 1; height: parent.height - 10; color: "#8FA8FF"; opacity: 0.35 }
 
         Repeater {
             model: appsModel
@@ -136,7 +141,7 @@ Item {
                     anchors.bottom: parent.bottom
                     width: 6; height: 6; radius: 3
                     visible: root.running[appId] === true
-                    color: root.bunnyPink
+                    color: root.galaxyBlue
                 }
 
                 MouseArea {
@@ -155,7 +160,7 @@ Item {
             }
         }
 
-        Rectangle { width: 1; height: parent.height - 10; color: "#E5C7D4"; opacity: 0.7 }
+        Rectangle { width: 1; height: parent.height - 10; color: "#8FA8FF"; opacity: 0.35 }
 
         // The clock, Mac-menu-bar style, two lines.
         Item {
@@ -169,7 +174,7 @@ Item {
                 Text {
                     id: clockDay
                     text: root.dayText
-                    color: root.bunnyPink
+                    color: root.galaxyPurple
                     font.pixelSize: 9
                     font.capitalization: Font.AllUppercase
                     horizontalAlignment: Text.AlignHCenter
@@ -177,7 +182,7 @@ Item {
                 }
                 Text {
                     text: root.timeText
-                    color: root.bunnyInk
+                    color: root.galaxyInk
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
                     horizontalAlignment: Text.AlignHCenter
