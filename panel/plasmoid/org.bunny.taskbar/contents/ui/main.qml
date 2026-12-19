@@ -44,6 +44,7 @@ Item {
         } catch (e) { serverPort = 8433 }
         pollTimer.start()
         brainTimer.start()
+        updateTimer.start()
     }
 
     // ---- tiny HTTP helper (loopback only) --------------------------------
@@ -98,6 +99,22 @@ Item {
                 width: 9; height: 9; radius: 4.5
                 color: root.brainAlive ? "#7BD88F" : "#D88F7B"
                 border.color: "#FFFFFF"; border.width: 1
+            }
+
+            Rectangle {  // her update flag: a pink ! when a new build is live
+                anchors.right: parent.right
+                anchors.top: parent.top
+                width: 14; height: 14; radius: 7
+                visible: root.updateAvail && root.updateRun !== "running"
+                color: root.bunnyPink
+                border.color: "#FFFFFF"; border.width: 1
+                Text {
+                    anchors.centerIn: parent
+                    text: "!"
+                    color: root.bunnyInk
+                    font.pixelSize: 10
+                    font.bold: true
+                }
             }
 
             MouseArea {
@@ -221,6 +238,41 @@ Item {
                     }
                 }
 
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: root.updateAvail
+                             || root.updateRun === "running"
+                             || root.updateRun === "failed"
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.updateRun === "running"
+                              ? "updating... I'll hop right back!"
+                              : (root.updateRun === "failed"
+                                 ? "the update stumbled; try again?"
+                                 : "a new Bun Bun update is ready!")
+                        color: root.bunnyInk
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+                    Button {
+                        visible: root.updateAvail
+                                 && root.updateRun !== "running"
+                        text: i18n("Update now")
+                        font.pixelSize: 11
+                        onClicked: {
+                            root.updateRun = "running"
+                            root.api("POST", "/api/update-apply", "",
+                                function (status, body) {
+                                    if (status !== 200 || !body
+                                        || body.started === false) {
+                                        root.updateRun = "failed"
+                                    }
+                                })
+                        }
+                    }
+                }
+
                 Item { Layout.fillHeight: true }
 
                 Image {  // Bun Bun herself, standing in her popup
@@ -257,6 +309,13 @@ Item {
     property string bubbleText: "Hi hi! I'm right here. What are we getting into?"
     property var running: ({})
     property string bodyPose: "bunbun-body-idle.png"
+
+    // The one-click update flow (pre53, Ava's Steam-overlay ask): the badge
+    // lights up when the channel has a new build; her popup carries the
+    // Update now button. No terminal, ever.
+    property bool updateAvail: false
+    property string updateRun: "idle"
+    property string updateLatest: ""
 
     // Dock magnification (pre50, the Mac dock look): the icon under the
     // pointer grows, its neighbours ride the falloff, and everything is
@@ -324,6 +383,21 @@ Item {
                 root.running = map
             }
         })
+    }
+
+    Timer {  // update availability: a slow poll; quick while applying
+        id: updateTimer
+        interval: root.updateRun === "running" ? 5000 : 600000
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.api("GET", "/api/update-state", "",
+            function (status, body) {
+                if (status === 200 && body) {
+                    root.updateAvail = body.available === true
+                    root.updateRun = (body.update && body.update.state) || "idle"
+                    root.updateLatest = body.latest || ""
+                }
+            })
     }
 
     Timer {

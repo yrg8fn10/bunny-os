@@ -70,6 +70,89 @@ def _resolve_ui_dir(sub):
 
 
 DEFAULT_UI = _resolve_ui_dir("taskbar")
+
+# ---- the one-click update flow (pre53) --------------------------------------
+#  Ava's ask (Dec 19 2026): updates like the Steam overlay. An exclamation
+#  badge appears on Bun Bun's chip when the channel has a new build, and her
+#  popup carries an "Update now" button - no terminal, ever. The badge reads
+#  the channel's tiny manifest (cached; satellite-friendly), and the button
+#  forwards to sessiond, which already owns the one-tap update flow and
+#  restarts Bun Bun at the end.
+SESSIOND_SOCKET = Path(os.environ.get("BUNNY_SOCKET") or "/run/bunny/sessiond.sock")
+UPDATE_MANIFEST_URL = os.environ.get(
+    "BUNNY_UPDATE_MANIFEST_URL",
+    "https://archive.org/download/bun-bun-os-updates/MANIFEST.json")
+_update_cache = {"at": 0.0, "latest": None}
+
+
+def session_call(cmd: str, args: dict, timeout: float = 30.0) -> dict:
+    """One JSON line to sessiond over its unix socket: the exact protocol the
+    Control Panel bridge speaks."""
+    payload = json.dumps({"id": 1, "cmd": cmd, "args": args}) + "\n"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(SESSIOND_SOCKET))
+            sock.sendall(payload.encode("utf-8"))
+            buf = b""
+            while b"\n" not in buf:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    raise RuntimeError("daemon closed the connection")
+                buf += chunk
+        reply = json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
+        if not reply.get("ok"):
+            raise RuntimeError(str(reply.get("error") or "daemon error"))
+        return reply.get("result", {})
+    except (OSError, ValueError, RuntimeError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def current_version() -> str:
+    for path in (Path("/etc/bunny/build-info.json"), Path("/etc/bunny/version")):
+        try:
+            if path.suffix == ".json":
+                data = json.loads(path.read_text("utf-8"))
+                value = str(data.get("version") or "").strip()
+            else:
+                value = path.read_text("utf-8").strip()
+            if value:
+                return value
+        except (OSError, ValueError):
+            continue
+    return ""
+
+
+def channel_latest(max_age: float = 1800.0):
+    """The channel's newest payload version, cached (the manifest is tiny but
+    the Deck's internet is a satellite dish; never fetch per-request)."""
+    now = time.time()
+    if now - _update_cache["at"] > max_age:
+        try:
+            with urllib.request.urlopen(UPDATE_MANIFEST_URL, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            latest = str(data.get("version") or "").strip() or None
+            if latest:
+                _update_cache["latest"] = latest
+        except (OSError, ValueError):
+            pass  # keep the last known value; retry after the next window
+        _update_cache["at"] = now
+    return _update_cache["latest"]
+
+
+def update_progress() -> dict:
+    """The live progress of a sessiond-driven apply (running/done/failed)."""
+    try:
+        raw = json.loads(
+            Path("/var/lib/bunny/update-progress.json").read_text("utf-8"))
+        if isinstance(raw, dict):
+            return {"state": str(raw.get("state") or "idle"),
+                    "version": raw.get("version"),
+                    "lines": list(raw.get("lines") or [])[-8:]}
+    except (OSError, ValueError):
+        pass
+    return {"state": "idle", "version": None, "lines": []}
+
 DEFAULT_PORT = 8433
 
 # The dock's launchers. A fixed whitelist: the web UI cannot name anything.
@@ -297,6 +380,15 @@ def make_handler(ui: Path, state: dict):
             if self.path == "/api/system":
                 self._json(200, system_state())
                 return
+            if self.path == "/api/update-state":
+                cur = current_version()
+                latest = channel_latest()
+                prog = update_progress()
+                self._json(200, {"current": cur, "latest": latest,
+                                 "available": bool(latest and cur
+                                                   and latest != cur),
+                                 "update": prog})
+                return
             entry = STATIC.get(self.path)
             if entry is None:
                 self.send_error(404)
@@ -324,6 +416,13 @@ def make_handler(ui: Path, state: dict):
                 return
             raw = self._read_body()
             if raw is None:
+                return
+            if self.path in ("/api/update-check", "/api/update-apply"):
+                action = "check" if self.path.endswith("check") else "apply"
+                timeout = 200.0 if action == "check" else 15.0
+                result = session_call("update", {"action": action}, timeout)
+                ok = bool(result.get("ok", True))
+                self._json(200 if ok else 502, result)
                 return
             if self.path == "/api/launch":
                 try:
