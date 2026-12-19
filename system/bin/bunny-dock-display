@@ -47,6 +47,12 @@ if [[ "${1:-}" == "--connector" ]]; then
   exit 0
 fi
 
+# Raw connector map for scripts (bunny-selftest): "NAME status" lines.
+if [[ "${1:-}" == "--connmap" ]]; then
+  connector_map
+  exit 0
+fi
+
 # Human-readable look: every connector plus what the session sees.
 if [[ "${1:-}" == "--check" ]]; then
   map="$(connector_map)"
@@ -69,7 +75,7 @@ fi
 
 # Unknown flag: show usage instead of falling into the keep-alive loop.
 if [[ $# -gt 0 ]]; then
-  echo "usage: bunny-dock-display [--check | --connector]"
+  echo "usage: bunny-dock-display [--check | --connector | --connmap]"
   exit 2
 fi
 

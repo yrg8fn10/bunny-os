@@ -111,7 +111,12 @@ if [[ -n "$display_bin" && -n "$display_unit" ]]; then
   if [[ -n "$ext" ]]; then
     row display PASS "external display detected on $ext; hub and dock support live"
   else
-    row display WARN "no external display detected (dock idle, or the hub does not pass DisplayPort)"
+    conn="$(bunny-dock-display --connmap 2>/dev/null || true)"
+    if grep -q ' connected' <<<"$conn"; then
+      row display WARN "a display is plugged in but shows no picture; run bunny-dock-display --check"
+    else
+      row display PASS "no external display attached; expected while the Deck is undocked (dock a monitor to exercise this row)"
+    fi
   fi
 else
   row display WARN "bunny-dock-display not installed yet; the next update wires it"
