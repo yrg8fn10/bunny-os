@@ -451,11 +451,20 @@ if [[ -f "${HERE}/lib/bunny_sessiond.py" && -f "${HERE}/units/bunny-sessiond.ser
   # /usr/share/wayland-sessions an SDDM autologin into gaming mode is a black
   # screen, so these ship with the brain, not the ISO.
   if [[ -d "${HERE}/wayland-sessions" ]]; then
-    run mkdir -p "${DESTDIR}/usr/share/wayland-sessions"
+    # Atomic/ostree distros (Bazzite) ship /usr read-only, so fall back to
+    # /usr/local/share (always writable, still in XDG_DATA_DIRS, so SDDM
+    # still finds the sessions).  Image builds (DESTDIR set) keep /usr/share.
+    SESS_DIR="/usr/share/wayland-sessions"
+    if [[ -z "${DESTDIR}" ]] && ! mkdir -p "${SESS_DIR}" 2>/dev/null \
+       || ! touch "${SESS_DIR}/.bunny-writable" 2>/dev/null; then
+      rm -f "${SESS_DIR}/.bunny-writable" 2>/dev/null
+      SESS_DIR="/usr/local/share/wayland-sessions"
+    fi
+    run mkdir -p "${SESS_DIR}"
     for SESS in "${HERE}"/wayland-sessions/*.desktop; do
-      run install -m 0644 "${SESS}" "${DESTDIR}/usr/share/wayland-sessions/$(basename "${SESS}")"
+      run install -m 0644 "${SESS}" "${SESS_DIR}/$(basename "${SESS}")"
     done
-    info "sessions    : /usr/share/wayland-sessions (desktop, gaming, kidmode, setup)"
+    info "sessions    : ${SESS_DIR} (desktop, gaming, kidmode, setup)"
   fi
 
   # Default settings, only when none exist: desktop mode, kid mode off. The
