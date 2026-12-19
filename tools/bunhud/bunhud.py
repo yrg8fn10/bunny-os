@@ -453,6 +453,28 @@ class Bunhud:
             img = img.rotate(rot, resample=Image.BICUBIC, expand=True)
         return img, int(round(dy))
 
+    def _paste_sprite(self, c, img, px: int, py: int) -> None:
+        """Composite img at (px, py), cropping any overflow.
+
+        alpha_composite refuses a source that does not fully fit, and
+        the ear transform (tilt expansion, boing squash, droop sink)
+        can push her past an edge at bigger scales. Crop the part that
+        sticks out instead of crashing her whole overlay.
+        """
+        if px < 0:
+            img = img.crop((-px, 0, img.width, img.height))
+            px = 0
+        if py < 0:
+            img = img.crop((0, -py, img.width, img.height))
+            py = 0
+        if px + img.width > c.width:
+            img = img.crop((0, 0, c.width - px, img.height))
+        if py + img.height > c.height:
+            img = img.crop((0, 0, img.width, c.height - py))
+        if img.width <= 0 or img.height <= 0:
+            return
+        c.alpha_composite(img, (px, py))
+
     def _composite(self) -> None:
         """Render the current state (frame, ears, bubble) onto the canvas."""
         c = self.canvas
@@ -464,12 +486,12 @@ class Bunhud:
         elif (self.react_pose is not None and time.monotonic() < self.react_until):
             img, dy = self._ear_image(self.react_pose)
             w, h = img.size
-            c.alpha_composite(img, (self.canvas_w - w, self.canvas_h - h + dy))
+            self._paste_sprite(c, img, self.canvas_w - w, self.canvas_h - h + dy)
         elif self.listening_image is not None and self.listening_until:
             img, dy = self._ear_image(self.listening_image)
             px = self.sprite_x - (img.width - self.sprite_w) // 2
             py = self.sprite_y - (img.height - self.sprite_h) + dy
-            c.alpha_composite(img, (px, py))
+            self._paste_sprite(c, img, px, py)
         else:
             idx = self.frame_index % len(self.frame_images)
             base = self.frame_images[idx]
@@ -478,7 +500,7 @@ class Bunhud:
             img, dy = self._ear_image(base)
             px = self.sprite_x - (img.width - self.sprite_w) // 2
             py = self.sprite_y - (img.height - self.sprite_h) + dy
-            c.alpha_composite(img, (px, py))
+            self._paste_sprite(c, img, px, py)
         if self.bubble_text and self.bubble_until > time.monotonic():
             self._draw_bubble(self.bubble_text)
 
