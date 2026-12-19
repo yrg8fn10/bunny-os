@@ -1119,7 +1119,10 @@ def heal_wiring(cur, args):
                     os.makedirs(args.bin_dir, exist_ok=True)
                     shutil.copy2(src, bin_rewire)
                     os.chmod(bin_rewire, 0o755)
-                proc = subprocess.run([bin_rewire], capture_output=True, text=True, timeout=120)
+                env_h = dict(os.environ)
+                if top is not None:
+                    env_h["BUNNY_PAYLOAD_TOP"] = top
+                proc = subprocess.run([bin_rewire], capture_output=True, text=True, timeout=120, env=env_h)
                 for line in (proc.stdout or "").splitlines() + (proc.stderr or "").splitlines():
                     if line.strip():
                         log(line.strip())
@@ -1633,8 +1636,10 @@ def main():
             rewire_dst = os.path.join(args.bin_dir, "bunny-rewire")
             shutil.copy2(rewire_src, rewire_dst)
             os.chmod(rewire_dst, 0o755)
+            env = dict(os.environ)
+            env["BUNNY_PAYLOAD_TOP"] = top
             proc = subprocess.run([rewire_dst], capture_output=True, text=True,
-                                  timeout=120)
+                                  timeout=120, env=env)
             for line in (proc.stdout or "").splitlines():
                 if line.strip():
                     log(line.strip())

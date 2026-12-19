@@ -216,6 +216,76 @@ else
   info "[destdir] taskbar unit installed, systemctl not run"
 fi
 
+# ==============================================================================
+# The session brain (bunny-sessiond): the Return to Gaming button, the Control
+# Panel's mode switches and the phone companion all talk to it. The ISO lays
+# it down at first boot; a channel-upgraded Deck never ran install.sh, and the
+# updater copy that predates the landing step never ran it either (the Dec 19
+# selftest FAIL). Land it HERE, in the one step every update path already
+# runs. Idempotent and non-fatal: if anything fails the button keeps Valve's
+# fallback and the next update tries again.
+# ==============================================================================
+sess_top="${BUNNY_PAYLOAD_TOP:-}"
+if [[ -z "$sess_top" ]]; then
+  for cand in /var/lib/bunny/updates/stage/*/lib/bunny_sessiond.py; do
+    [[ -f "$cand" ]] && sess_top="$(dirname "$(dirname "$cand")")"
+  done
+fi
+if [[ -n "$sess_top" && -f "$sess_top/lib/bunny_sessiond.py" ]]; then
+  mkdir -p "${DESTDIR}${LIB}" "${DESTDIR}/etc/systemd/system" 2>/dev/null || true
+  if install -m 0644 "$sess_top/lib/bunny_sessiond.py" \
+      "${DESTDIR}${LIB}/bunny_sessiond.py" 2>/dev/null; then
+    info "session brain landed at ${LIB}/bunny_sessiond.py"
+  else
+    warn "session brain copy failed (${LIB} not writable?)"
+  fi
+  if install -m 0644 "$sess_top/units/bunny-sessiond.service" \
+      "${DESTDIR}/etc/systemd/system/bunny-sessiond.service" 2>/dev/null; then
+    info "session unit landed"
+  else
+    warn "session unit copy failed"
+  fi
+  if [[ -d "$sess_top/wayland-sessions" ]]; then
+    mkdir -p "${DESTDIR}/usr/local/share/wayland-sessions" 2>/dev/null || true
+    n_sess=0
+    for sess_file in "$sess_top"/wayland-sessions/*.desktop; do
+      [[ -f "$sess_file" ]] || continue
+      install -m 0644 "$sess_file" \
+        "${DESTDIR}/usr/local/share/wayland-sessions/" 2>/dev/null && n_sess=$((n_sess+1))
+    done
+    info "wayland sessions installed (${n_sess})"
+  fi
+  # The daemon refuses to start without its settings file; an empty document
+  # is fine, the daemon merges its own defaults over it.
+  if [[ ! -f "${DESTDIR}/etc/bunny/settings.json" ]]; then
+    mkdir -p "${DESTDIR}/etc/bunny" 2>/dev/null || true
+    printf '{}\n' > "${DESTDIR}/etc/bunny/settings.json" 2>/dev/null || true
+    chmod 0644 "${DESTDIR}/etc/bunny/settings.json" 2>/dev/null || true
+    info "session settings seeded"
+  fi
+else
+  info "session brain skipped: no payload tree in reach this run"
+fi
+if [[ -z "${DESTDIR}" && -f /etc/systemd/system/bunny-sessiond.service ]]; then
+  if systemctl daemon-reload >/dev/null 2>&1 \
+     && systemctl enable --now bunny-sessiond >/dev/null 2>&1; then
+    sleep 1
+    if [[ -S /run/bunny/sessiond.sock ]]; then
+      info "session brain answering on /run/bunny/sessiond.sock"
+      # Group membership lands at the next login; the ACL bridge works now.
+      while IFS='|' read -r u uid; do
+        [[ -n "$u" && -n "$uid" ]] || continue
+        [[ -d "/run/user/${uid}" ]] || continue
+        setfacl -m "u:${u}:rw" /run/bunny/sessiond.sock 2>/dev/null || true
+      done <<< "$(awk -F: '($3>=1000){print $1"|"$3}' /etc/passwd)"
+    else
+      warn "session unit enabled but no socket yet; check journalctl -u bunny-sessiond"
+    fi
+  else
+    warn "could not enable bunny-sessiond; the next update tries again"
+  fi
+fi
+
 # Live session: bring the dock up now, not just on the next login. Skipped in
 # DESTDIR staging mode, and never touched while Game Mode (gamescope) is live.
 if [[ -z "${DESTDIR}" && -x "${BIN}/bunny-taskbar" ]]; then
