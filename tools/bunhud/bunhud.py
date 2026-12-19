@@ -74,6 +74,11 @@ EMOTION_POSES = {
     "excited": "hop", "proud": "hop", "playful": "hop", "happy": "hop",
     "calm": "sit", "gentle": "sit", "comfort": "sit", "soft": "sit",
 }
+try:
+    from ear_language import EarLanguage
+except ImportError:  # imported as a package module (tests, tooling)
+    from .ear_language import EarLanguage
+
 BUBBLE_SECONDS = 7.0  # how long a spoken line stays up
 FRAME_SECONDS = 0.16  # idle animation pace (~6 fps: lively, not frantic)
 
@@ -231,6 +236,9 @@ class Bunhud:
         self.configured = None
         self.listening_until = 0.0
         self.listening_image = None
+        self.ears = EarLanguage()          # her ear language (spec v1)
+        self._ear_transform: dict | None = None
+        self._ear_last: tuple | None = None
         self.bubble_text: str | None = None
         self.bubble_until = 0.0
         self.font = _load_font(16)
@@ -426,6 +434,25 @@ class Bunhud:
     # ------------------------------------------------------------------
     # Drawing
     # ------------------------------------------------------------------
+    def _ear_image(self, img):
+        """Apply the ear-language transform (tilt, sink, squash) to a sprite.
+
+        Neutral input comes back untouched: no resample work while she is
+        at rest. Returns (image, dy) where dy is the sink offset in px.
+        """
+        t = self._ear_transform
+        if not t:
+            return img, 0
+        rot, dy, sq = t["rotate"], t["dy"], t["squash"]
+        if abs(rot) < 0.05 and abs(dy) < 0.5 and abs(sq - 1.0) < 0.01:
+            return img, 0
+        if abs(sq - 1.0) >= 0.01:
+            w, h = img.size
+            img = img.resize((max(2, int(w * (2.0 - sq))), max(2, int(h * sq))), Image.LANCZOS)
+        if abs(rot) >= 0.05:
+            img = img.rotate(rot, resample=Image.BICUBIC, expand=True)
+        return img, int(round(dy))
+
     def _composite(self) -> None:
         """Render the current state (frame, ears, bubble) onto the canvas."""
         c = self.canvas
@@ -435,19 +462,23 @@ class Bunhud:
         if self.tucked and self.peek_image is not None:
             c.alpha_composite(self.peek_image, (self.peek_x, self.peek_y))
         elif (self.react_pose is not None and time.monotonic() < self.react_until):
-            w, h = self.react_pose.size
-            c.alpha_composite(self.react_pose, (self.canvas_w - w, self.canvas_h - h))
+            img, dy = self._ear_image(self.react_pose)
+            w, h = img.size
+            c.alpha_composite(img, (self.canvas_w - w, self.canvas_h - h + dy))
         elif self.listening_image is not None and self.listening_until:
-            c.alpha_composite(self.listening_image, (self.sprite_x, self.sprite_y))
+            img, dy = self._ear_image(self.listening_image)
+            px = self.sprite_x - (img.width - self.sprite_w) // 2
+            py = self.sprite_y - (img.height - self.sprite_h) + dy
+            c.alpha_composite(img, (px, py))
         else:
             idx = self.frame_index % len(self.frame_images)
+            base = self.frame_images[idx]
             if self.scale > 1:
-                img = self.frame_images[idx].resize(
-                    (self.sprite_w, self.sprite_h), Image.LANCZOS
-                )
-                c.alpha_composite(img, (self.sprite_x, self.sprite_y))
-            else:
-                c.alpha_composite(self.frame_images[idx], (self.sprite_x, self.sprite_y))
+                base = base.resize((self.sprite_w, self.sprite_h), Image.LANCZOS)
+            img, dy = self._ear_image(base)
+            px = self.sprite_x - (img.width - self.sprite_w) // 2
+            py = self.sprite_y - (img.height - self.sprite_h) + dy
+            c.alpha_composite(img, (px, py))
         if self.bubble_text and self.bubble_until > time.monotonic():
             self._draw_bubble(self.bubble_text)
 
@@ -569,6 +600,7 @@ class Bunhud:
         self.bubble_until = time.monotonic() + BUBBLE_SECONDS
         # Feeling shows in the body: a bouncy line gets a little hop,
         # a soft line has her settle into a sit while she talks.
+        self.ears.set_emotion(emotion)
         pose = EMOTION_POSES.get((emotion or "").lower())
         if pose == "hop" and self.hop_image is not None:
             self.react_pose = self.hop_image
@@ -615,6 +647,12 @@ class Bunhud:
                 self.settle_react()
                 self.drain_mam()
                 now = time.monotonic()
+                t = self.ears.update(now)
+                tr = (round(t["rotate"], 1), round(t["dy"], 1), round(t["squash"], 2))
+                if tr != self._ear_last:
+                    self._ear_last = tr
+                    self._ear_transform = t
+                    self._dirty = True
                 if (self.frame_images and not self.tucked
                         and self.react_pose is None and now >= self.next_frame_at):
                     self.frame_index = (self.frame_index + 1) % len(self.frame_images)
@@ -624,7 +662,7 @@ class Bunhud:
                     self._redraw()
                 if not self.serve_control():
                     running = False
-                wait = 0.15 if (self.frame_images or self._dirty) else 0.5
+                wait = 0.15 if self.shown else 0.5
                 if fd is not None:
                     select.select([fd, ctrl], [], [], wait)
         finally:
@@ -661,10 +699,14 @@ class Bunhud:
                 return
             command = text = None
             emotion = None
+            mood = weight = playing = None
             if isinstance(item, dict):
                 command = item.get("cmd")
                 text = item.get("text")
                 emotion = item.get("emotion")
+                mood = item.get("mood")
+                weight = item.get("weight")
+                playing = item.get("playing")
             else:
                 command = item
             if command == "peek":
@@ -685,6 +727,16 @@ class Bunhud:
                 self.start_listening()
             elif command == "speak":
                 self.speak(text or "", emotion=emotion)
+            elif command == "media" and playing is not None:
+                # Music on: boogie mode. She bounces to the beat until it
+                # stops (the full dance lands with her 3D avatar).
+                self.ears.set_boogie(bool(playing))
+            elif command == "mood" and mood:
+                try:
+                    self.ears.set_mood(str(mood), float(weight) if weight is not None else 1.0)
+                except (TypeError, ValueError):
+                    pass
+                self._dirty = True
 
     def serve_control(self) -> bool:
         """One line per client: show, hide, say <text>, ping, quit."""
@@ -707,6 +759,10 @@ class Bunhud:
                 self.start_listening()
             elif line.startswith("say "):
                 self.speak(raw[4:].strip())
+            elif line.startswith("boogie "):
+                self.ears.set_boogie(line.split()[1] in ("on", "true", "1"))
+            elif line.startswith("mood "):
+                self.ears.set_mood(line.split()[1], 1.0)
             elif line == "ping":
                 reply = "bunhud alive, shown=" + str(self.shown).lower()
             elif line == "quit":
