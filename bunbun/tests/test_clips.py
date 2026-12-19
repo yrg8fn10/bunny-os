@@ -39,6 +39,10 @@ class TestBank(unittest.TestCase):
         self.assertEqual(bank.match("uh oh"), "uh_oh")
         self.assertIsNone(bank.match("hello there"))
 
+    def test_hiccup_reaction_is_in_the_bank(self):
+        self.assertIn("hiccup", TIER0_LINES)
+        self.assertTrue(all(TIER0_LINES["hiccup"]))
+
     def test_pick_jitters_between_plays(self):
         bank = ClipBank(self.dir, rng=random.Random(7))
         picks = {bank.pick("uh_oh") for _ in range(40)}
@@ -86,7 +90,8 @@ class TestStreamSplit(unittest.TestCase):
     def test_all_lines_have_variants(self):
         for key, lines in TIER0_LINES.items():
             self.assertTrue(lines, key)
-            self.assertTrue(all(len(text) <= 24 for text in lines), key)
+            cap = 60 if key == "hiccup" else 24
+            self.assertTrue(all(len(text) <= cap for text in lines), key)
 
 
 if __name__ == "__main__":

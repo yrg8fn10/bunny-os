@@ -38,7 +38,13 @@ TIER0_LINES: dict[str, list[str]] = {
     "nice": ["Nice one!", "Ooh, nice!"],
     "hum": ["Hm hm hm~", "Hmm hmm..."],
     "okay": ["Okay!", "Okay okay!"],
+    "hiccup": ["Hic! 'Scuse me, that one snuck up on me.",
+               "Hic! Oh, hehe, excuse me, that one snuck up on me."],
 }
+
+# Bank manifest version. v2 adds the hiccup reaction; a bank baked at v1
+# tops up in the background instead of re-baking everything.
+BANK_VERSION = 2
 
 BANK_FILENAMES = ("manifest.json",)
 
@@ -254,3 +260,73 @@ def bake_if_missing(config: Any, log: Callable[[str], None] | None = None) -> bo
             lock.unlink()
         except OSError:
             pass
+
+
+def top_up_bank(config: Any, log: Callable[[str], None] | None = None) -> bool:
+    """Bake any clip keys an existing bank lacks, merging into its manifest.
+
+    Older banks (manifest version 1) predate the hiccup reaction; this
+    tops them up in the background instead of re-baking everything.
+    Returns True when new clips landed.
+    """
+    say = log or (lambda message: LOG.info(message))
+    bank = find_bank(getattr(config, "data_dir", None))
+    if not bank:
+        return False
+    manifest_path = bank / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return False
+    if int(manifest.get("version", 1)) >= BANK_VERSION:
+        return False
+    have = set(manifest.get("clips") or {})
+    missing = {key: lines for key, lines in TIER0_LINES.items()
+               if key not in have}
+    if not missing:
+        manifest["version"] = BANK_VERSION
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True), "utf-8")
+        return False
+    from .backends import QwenTTSBackend  # local import: no cycle at load
+    backend = QwenTTSBackend()
+    if not backend.available():
+        say("tier-0 top-up skipped: official voice engine unavailable")
+        return False
+    binary = backend._find_binary()
+    if not binary:
+        return False
+    instruct = str(manifest.get("instruct") or "")
+    if not instruct:
+        from .. import express
+        instruct = express.INSTRUCT_DEFAULT
+    old_clips = dict(manifest.get("clips") or {})
+    try:
+        if not bake_bank(
+                [binary, "--model", str(backend.model),
+                 "--codec", str(backend.codec)],
+                bank, instruct=instruct, lines=missing):
+            return False
+        fresh = json.loads(manifest_path.read_text("utf-8"))
+        merged = dict(old_clips)
+        merged.update(fresh.get("clips") or {})
+        manifest["instruct"] = instruct
+        manifest["version"] = BANK_VERSION
+        manifest["clips"] = merged
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True), "utf-8")
+        added = sum(len(v.get("files", []))
+                    for v in (fresh.get("clips") or {}).values())
+        say(f"tier-0 bank topped up: {added} new clips")
+        return True
+    except Exception as exc:  # noqa: BLE001 - a failed top-up is never fatal
+        say(f"tier-0 top-up failed: {exc}")
+        return False
+
+
+def ensure_bank(config: Any, log: Callable[[str], None] | None = None) -> bool:
+    """Bake the tier-0 bank when missing, top it up when it is old."""
+    say = log or (lambda message: LOG.info(message))
+    if find_bank(getattr(config, "data_dir", None)):
+        return top_up_bank(config, log=say)
+    return bake_if_missing(config, log=say)

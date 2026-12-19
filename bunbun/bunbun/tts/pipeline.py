@@ -83,6 +83,7 @@ class TTSPipeline:
         self._thread: threading.Thread | None = None
         self._last_text = ""
         self._last_at = 0.0
+        self._last_hiccup = 0.0
         self.runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "bunbun"
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         self.stats = {"queued": 0, "spoken": 0, "dropped": 0, "failed": 0}
@@ -202,8 +203,12 @@ class TTSPipeline:
             set_params(**params)
         try:
             if not self.backend.synthesize(text, raw, instruct=instruct):
-                self.stats["failed"] += 1
-                return
+                # She hiccuped on the line: own it cutely, then try once
+                # more instead of covering the stumble up.
+                self._hiccup()
+                if not self.backend.synthesize(text, raw, instruct=instruct):
+                    self.stats["failed"] += 1
+                    return
             if raw != wav:
                 shaped = dsp.shape(raw, wav,
                                    tempo=profile["tempo"] if profile else 1.0,
@@ -234,6 +239,20 @@ class TTSPipeline:
             return True
         finally:
             wav.unlink(missing_ok=True)
+
+    def _hiccup(self) -> None:
+        """She stumbled mid-line: play the hiccup reaction, rate-limited.
+
+        A stumble inside the rate-limit window stays silent, so a broken
+        engine can never hiccup-loop at the player.
+        """
+        now = time.monotonic()
+        if now - self._last_hiccup < 90.0:
+            return
+        self._last_hiccup = now
+        if self.clips is not None and self.clips.available():
+            if self._play_clip("hiccup"):
+                self.stats["hiccups"] = self.stats.get("hiccups", 0) + 1
 
     def play_wav(self, wav: Path, priority: int = 50) -> None:
         """Play an approved voice-bank take directly: no synthesis, interruptible."""

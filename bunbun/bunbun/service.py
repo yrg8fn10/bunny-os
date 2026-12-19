@@ -49,7 +49,7 @@ from .emotion import MoodEngine
 from .audio.mic import MicCapture, build_stt
 from .audio.router import AudioRouter
 from .tts import TTSPipeline
-from .tts.clips import bake_if_missing
+from .tts.clips import ensure_bank
 
 LOG = logging.getLogger("bunbun")
 MAX_BODY = 128 * 1024
@@ -196,7 +196,7 @@ class AgentService:
 
     def _bake_clips(self) -> None:
         try:
-            if bake_if_missing(self.config, log=LOG.info):
+            if ensure_bank(self.config, log=LOG.info):
                 self.tts.clips.refresh()
         except Exception:
             LOG.exception("tier-0 bake failed")
