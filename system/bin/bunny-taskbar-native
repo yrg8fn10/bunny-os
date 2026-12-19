@@ -362,7 +362,7 @@ def wire_top_panel(home: str) -> None:
     log("%s (backup: %s)" % (note, backup.name))
 
 
-def polish_panels(user: str, uid: int) -> bool:
+def polish_panels(user: str, home: str, uid: int) -> bool:
     """Create/join the top panel over dbus and shape the two bars (pre50).
 
     The LIVE route: plasmashell's own scripting API. It knows its own config
@@ -612,8 +612,16 @@ def main() -> int:
     clear_kwin_rules(home)
     stop_browser_leftovers(user, uid)
     restart_plasmashell(user, uid)
-    if not polish_panels(user, uid):
-        wire_top_panel(home)
+    try:
+        if not polish_panels(user, home, uid):
+            wire_top_panel(home)
+    except Exception as err:
+        # the tidy-up step must never take the whole installer down
+        log("panel polish hit a snag (%s); finishing with the fallback wiring" % err)
+        try:
+            wire_top_panel(home)
+        except Exception as err2:
+            log("fallback panel wiring also failed: %s" % err2)
     return 0
 
 
