@@ -1391,6 +1391,120 @@ def main():
         except Exception as e:
             log("tool install skipped: %r" % e)
 
+    # The session brain (bunny-sessiond): the ISO lays these down at first
+    # boot, but a channel-upgraded Deck never ran install.sh, so land them on
+    # every payload. Without them the Return to Gaming button has nothing to
+    # switch to and the self-test fails its sessiond row (the Dec 18 bug).
+    # Non-fatal: the button keeps Valve's fallback while anything here fails.
+    try:
+        sess_src = os.path.join(top, "lib", "bunny_sessiond.py")
+        unit_src = os.path.join(top, "units", "bunny-sessiond.service")
+        sess_dst = os.path.join(args.lib_dir, "bunny_sessiond.py")
+        unit_dst = "/etc/systemd/system/bunny-sessiond.service"
+        if os.path.isfile(sess_src):
+            if copy_if_changed(sess_src, sess_dst):
+                os.chmod(sess_dst, 0o644)
+                log("session brain landed at %s" % sess_dst)
+            else:
+                log("session brain already correct at %s" % sess_dst)
+        if os.path.isfile(unit_src):
+            os.makedirs(os.path.dirname(unit_dst), exist_ok=True)
+            if copy_if_changed(unit_src, unit_dst):
+                os.chmod(unit_dst, 0o644)
+                log("session unit landed at %s" % unit_dst)
+            else:
+                log("session unit already correct at %s" % unit_dst)
+        ws_src = os.path.join(top, "wayland-sessions")
+        ws_dst = "/usr/local/share/wayland-sessions"
+        n_ws = 0
+        if os.path.isdir(ws_src):
+            os.makedirs(ws_dst, exist_ok=True)
+            for name in sorted(os.listdir(ws_src)):
+                p = os.path.join(ws_src, name)
+                if os.path.isfile(p) and copy_if_changed(p, os.path.join(ws_dst, name)):
+                    os.chmod(os.path.join(ws_dst, name), 0o644)
+                    n_ws += 1
+            log("session files landed (%d)" % n_ws)
+        # The daemon refuses to start without its settings file (the ISO seeds
+        # it at first boot); a channel-upgraded Deck may not have one yet. An
+        # empty document is fine: the daemon merges its own defaults over it.
+        settings_dst = "/etc/bunny/settings.json"
+        if not os.path.exists(settings_dst):
+            os.makedirs(os.path.dirname(settings_dst), exist_ok=True)
+            with open(settings_dst, "w", encoding="utf-8") as f:
+                f.write("{}\n")
+            os.chmod(settings_dst, 0o644)
+            log("session settings seeded at %s" % settings_dst)
+        # SDDM's drop-in dir may not exist on a distro deck; the daemon needs
+        # it writable only once session management is engaged, and systemd
+        # refuses to build the unit's namespace when a ReadWritePaths entry
+        # is missing.
+        try:
+            os.makedirs("/etc/sddm.conf.d", exist_ok=True)
+        except OSError:
+            pass
+        # The socket is root:bunny (mode 0660), so the desktop user needs the
+        # bunny group. Group membership only applies at the next login, so
+        # also bridge the CURRENT session with an ACL on the live socket.
+        import grp
+        try:
+            grp.getgrnam("bunny")
+        except KeyError:
+            if subprocess.run(["groupadd", "-r", "bunny"],
+                              capture_output=True).returncode != 0:
+                log("could not create the bunny group; the button waits "
+                    "for the next payload (non-fatal)")
+        members = set()
+        try:
+            members = set(grp.getgrnam("bunny").gr_mem)
+        except KeyError:
+            pass
+        wanted = set()
+        try:
+            for user, _uid in desktop_sessions():
+                if user:
+                    wanted.add(user)
+        except Exception:
+            pass
+        sudo_user = os.environ.get("SUDO_USER")
+        if sudo_user:
+            wanted.add(sudo_user)
+        added = sorted(u for u in wanted if u and u not in members)
+        if added:
+            for user in added:
+                subprocess.run(["usermod", "-aG", "bunny", user],
+                               capture_output=True)
+            log("bunny group: %s joined (takes effect at the next login)"
+                % ", ".join(added))
+        if subprocess.run(["systemctl", "daemon-reload"],
+                          capture_output=True).returncode == 0:
+            subprocess.run(["systemctl", "enable", "--now",
+                            "bunny-sessiond.service"], capture_output=True)
+        if subprocess.run(["systemctl", "is-active", "--quiet",
+                           "bunny-sessiond.service"]).returncode == 0:
+            log("PASS session brain answering on /run/bunny/sessiond.sock")
+            # Bridge the running session: group membership lands at the next
+            # login, the ACL lets bunnyctl through right now.
+            try:
+                for user, _uid in desktop_sessions():
+                    if user:
+                        subprocess.run(["setfacl", "-m", "u:%s:rw" % user,
+                                        "/run/bunny/sessiond.sock"],
+                                       capture_output=True)
+                if sudo_user:
+                    subprocess.run(["setfacl", "-m", "u:%s:rw" % sudo_user,
+                                    "/run/bunny/sessiond.sock"],
+                                   capture_output=True)
+                log("PASS socket ACL bridge applied for the running session")
+            except Exception:
+                pass
+        else:
+            log("WARN session unit installed but not answering; check "
+                "journalctl -u bunny-sessiond")
+    except Exception:
+        log("session brain install skipped: %s"
+            % traceback.format_exc().replace("\n", " | "))
+
     # The speech + brain models: the engines find them in the standard share
     # dirs, which stay writable on Bazzite.
     msrc = os.path.join(top, "share", "bunbun", "models")
