@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=VirtualBox
+GenericName=Virtual Machine Manager
+Comment=Run Windows or another OS in a window, the BunnyOS way
+Exec=bunny-virtualbox launch
+TryExec=bunny-virtualbox
+Icon=virtualbox
+Terminal=false
+Categories=System;Emulator;
+Keywords=bunny;windows;vm;virtualbox;
+StartupNotify=true

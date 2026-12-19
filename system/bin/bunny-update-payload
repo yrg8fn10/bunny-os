@@ -1692,6 +1692,27 @@ def main():
         except Exception as e:
             log("desktop theme helper update skipped: %r" % e)
 
+    # The VirtualBox app: after every applied update, make sure the vboxdrv
+    # kernel module still matches the running kernel. The guard unit is only
+    # installed and queued when VirtualBox is actually present, --no-block
+    # means the update finishes on time either way, and the unit itself is
+    # time-boxed so a slow rebuild can never block a boot.
+    vbox_unit_src = os.path.join(top, "units", "bunny-vbox-rebuild.service")
+    if os.path.isfile(vbox_unit_src) and (
+            shutil.which("VBoxManage")
+            or os.path.isfile("/usr/lib/virtualbox/VBoxManage")):
+        try:
+            os.makedirs("/etc/systemd/system", exist_ok=True)
+            shutil.copy2(vbox_unit_src, "/etc/systemd/system/bunny-vbox-rebuild.service")
+            subprocess.run(["systemctl", "daemon-reload"], capture_output=True, timeout=30)
+            subprocess.run(["systemctl", "enable", "bunny-vbox-rebuild.service"],
+                           capture_output=True, timeout=30)
+            subprocess.run(["systemctl", "start", "--no-block", "bunny-vbox-rebuild.service"],
+                           capture_output=True, timeout=30)
+            log("virtualbox kernel module guard queued")
+        except Exception as e:
+            log("virtualbox module guard skipped: %r" % e)
+
     # The desktop look must be APPLIED, not just shipped: an upgraded Deck
     # never runs bunny-session (the ISO session script), so the wallpaper and
     # accent only land when something calls the helper. Do it live now for the

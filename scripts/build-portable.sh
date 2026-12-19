@@ -53,7 +53,7 @@ safe_rmrf "${STAGE}"
 mkdir -p "${STAGE}/bin" "${STAGE}/ui" "${STAGE}/docs"
 
 # --- binaries ----------------------------------------------------------------
-for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-update-payload bunny-update-recovery bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate bunny-return-to-gaming bunny-dock-display bunny-session bunnyctl; do
+for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-update-payload bunny-update-recovery bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate bunny-return-to-gaming bunny-dock-display bunny-session bunnyctl bunny-virtualbox; do
   src="${ROOT}/system/bin/${tool}"
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"
@@ -90,6 +90,11 @@ done
 [[ -f "${STAGE}/wayland-sessions/bunny-desktop.desktop" ]] || die "session files missing bunny-desktop.desktop"
 [[ -f "${STAGE}/wayland-sessions/bunny-kidmode.desktop" ]] || die "session files missing bunny-kidmode.desktop"
 [[ -x "${STAGE}/bin/bunny-session" ]] || die "session runner missing bin/bunny-session"
+[[ -x "${STAGE}/bin/bunny-virtualbox" ]] || die "virtualbox app missing bin/bunny-virtualbox"
+
+mkdir -p "${STAGE}/applications"
+install -m 0644 "${ROOT}/system/applications/bunny-virtualbox.desktop" "${STAGE}/applications/"
+[[ -f "${STAGE}/applications/bunny-virtualbox.desktop" ]] || die "desktop entry missing bunny-virtualbox.desktop"
 
 # --- web UI ------------------------------------------------------------------
 cp -a "${ROOT}/control-panel/ui/." "${STAGE}/ui/"

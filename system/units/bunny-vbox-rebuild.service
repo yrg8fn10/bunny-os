@@ -1,0 +1,20 @@
+[Unit]
+Description=Bunny OS VirtualBox kernel module guard
+Documentation=file:///usr/share/doc/bunny-os/STEAMDECK.md
+# Only wakes when VirtualBox is actually installed, so a machine without the
+# app skips it entirely. A rebuild failure logs and exits; nothing here may
+# block or break boot.
+ConditionPathExists=/usr/lib/virtualbox/VBoxManage
+After=local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/bunny-virtualbox ensure-module
+TimeoutStartSec=900
+RemainAfterExit=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

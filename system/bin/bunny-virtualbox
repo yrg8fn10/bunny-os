@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  bunny-virtualbox - the BunnyOS VirtualBox app.
+#
+#  One command, five states, one job: make "run Windows (or another OS) in a
+#  window" work on the Deck and KEEP working after every OS update.
+#
+#  States (decided purely from the machine, no network needed for status):
+#    ready           VBoxManage present AND vboxdrv matches the running kernel
+#    needs_repair    VirtualBox installed, kernel module missing or stale,
+#                    matching headers present -> auto-repair (vboxdrv setup)
+#    missing_headers VirtualBox installed but no kernel headers for the running
+#                    kernel -> the module cannot compile; say so plainly, never
+#                    pretend
+#    not_installed   VirtualBox absent and rpm-ostree available -> guided
+#                    install (Oracle repo + rpm-ostree layer)
+#    unsupported_base no rpm-ostree and no VBoxManage -> this base cannot
+#                    carry the app; say so instead of guessing
+#
+#  House rules (same as the recovery tool):
+#    - never block boot: the module guard is a time-boxed oneshot; a failure
+#      logs and exits, boot continues
+#    - license keys are OPTIONAL: Windows installs and runs unactivated
+#      (watermark, limited personalization); a key is a later choice, never a
+#      gate
+#    - free tools only; the app itself installs from Oracle's free repository
+#
+#  Log: /var/lib/bunny/logs/virtualbox.log (falls back to /tmp).
+# =============================================================================
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+KERNEL = os.uname().release
+VBOX_PREFIX = "/usr/lib/virtualbox"
+VBOX_MANAGE_FALLBACK = os.path.join(VBOX_PREFIX, "VBoxManage")
+VBOXDRV_SETUP = os.path.join(VBOX_PREFIX, "vboxdrv.sh")
+MODULE_SYSFS = "/sys/module/vboxdrv"
+REPO_FILE = "/etc/yum.repos.d/virtualbox.repo"
+REPO_URL = "https://download.virtualbox.org/virtualbox/rpm/fedora/virtualbox.repo"
+
+LOG_DIR = "/var/lib/bunny/logs"
+LOG_FILE = os.path.join(LOG_DIR, "virtualbox.log")
+
+
+def log(msg):
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        with open(LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write("%s [bunny-virtualbox] %s\n" % (time.strftime("%FT%TZ", time.gmtime()), msg))
+    except OSError:
+        pass
+
+
+def vboxmanage_path():
+    found = shutil.which("VBoxManage")
+    if found:
+        return found
+    if os.path.isfile(VBOX_MANAGE_FALLBACK) and os.access(VBOX_MANAGE_FALLBACK, os.X_OK):
+        return VBOX_MANAGE_FALLBACK
+    return None
+
+
+def module_loaded():
+    return os.path.isdir(MODULE_SYSFS)
+
+
+def module_file(kernel=KERNEL):
+    """The compiled module that depmod currently knows for this kernel."""
+    for cand in (
+        "/lib/modules/%s/extra/vboxdrv.ko" % kernel,
+        "/lib/modules/%s/extra/vboxdrv.ko.xz" % kernel,
+        "/lib/modules/%s/misc/vboxdrv.ko" % kernel,
+        "/lib/modules/%s/misc/vboxdrv.ko.xz" % kernel,
+        "/lib/modules/%s/updates/dkms/vboxdrv.ko" % kernel,
+        "/lib/modules/%s/updates/dkms/vboxdrv.ko.xz" % kernel,
+    ):
+        if os.path.exists(cand):
+            return cand
+    return None
+
+
+def headers_present(kernel=KERNEL):
+    return os.path.isdir("/usr/lib/modules/%s/build" % kernel)
+
+
+def rpm_ostree_present():
+    return shutil.which("rpm-ostree") is not None
+
+
+def detect_state(vboxmanage=None, loaded=None, module_file_fn=module_file,
+                 headers_fn=headers_present, ostree_fn=rpm_ostree_present):
+    """Return one of the five states. All inputs default to the real machine;
+    tests override every probe."""
+    vboxmanage = vboxmanage if vboxmanage is not None else vboxmanage_path()
+    if vboxmanage is None:
+        return "not_installed" if ostree_fn() else "unsupported_base"
+    loaded = module_loaded() if loaded is None else loaded
+    if loaded and module_file_fn() is not None:
+        return "ready"
+    if loaded:
+        return "ready"  # loaded wins; a stale file alone does not break a live session
+    if headers_fn():
+        return "needs_repair"
+    return "missing_headers"
+
+
+def run(cmd, timeout=600, quiet=False):
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return 127, "", "command not found: %s" % cmd[0]
+    except subprocess.TimeoutExpired:
+        return 124, "", "timed out after %ss: %s" % (timeout, " ".join(cmd))
+    if not quiet:
+        for line in (proc.stdout or "").splitlines():
+            if line.strip():
+                log("out: %s" % line.strip())
+        for line in (proc.stderr or "").splitlines():
+            if line.strip():
+                log("err: %s" % line.strip())
+    return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def install_interactive():
+    """Guided install: Oracle repo, then the rpm-ostree layer, then the module.
+
+    Requires root. On an immutable base the layer lands on the next boot
+    unless --apply-live is given; we tell the user which world they are in."""
+    if os.geteuid() != 0:
+        print("bunny-virtualbox: install needs root (sudo bunny-virtualbox install)")
+        return 1
+    if not rpm_ostree_present() and not shutil.which("dnf"):
+        print("this base has neither rpm-ostree nor dnf; the app cannot install here")
+        return 1
+    repo_src = REPO_URL
+    rc, _, err = run(["curl", "-fsSL", repo_src, "-o", REPO_FILE], timeout=120)
+    if rc != 0:
+        # No curl (or no network): fall back to writing a static repo file.
+        static = (
+            "[virtualbox]\n"
+            "name=Fedora %s - VirtualBox\n"
+            "baseurl=http://download.virtualbox.org/virtualbox/rpm/fedora/$releasever/$basearch\n"
+            "enabled=1\ngpgcheck=1\n"
+            "repo_gpgcheck=1\n"
+            "gpgkey=https://www.virtualbox.org/download/oracle_vbox.asc\n" % os.uname().machine
+        )
+        try:
+            with open(REPO_FILE, "w", encoding="utf-8") as fh:
+                fh.write(static)
+        except OSError as e:
+            print("could not write the VirtualBox repository file: %s" % e)
+            return 1
+    if rpm_ostree_present():
+        print("layering VirtualBox into the OS image (rpm-ostree)...")
+        rc, out, err = run(["rpm-ostree", "install", "-y", "VirtualBox"], timeout=1800)
+        if rc != 0:
+            print("the layer request did not go through; last line: %s" % (err or out).strip().splitlines()[-1:])
+            return 1
+        print("layer staged. it becomes real on the next reboot (or run "
+              "sudo rpm-ostree apply-live to hot-apply, your call).")
+        print("then run: sudo bunny-virtualbox ensure-module")
+    else:
+        rc, out, err = run(["dnf", "install", "-y", "VirtualBox"], timeout=1800)
+        if rc != 0:
+            print("dnf install failed: %s" % (err or out).strip())
+            return 1
+        return ensure_module()
+    return 0
+
+
+def ensure_module():
+    """The one thing the boot guard calls: make vboxdrv exist for THIS kernel.
+
+    Never raises, never blocks long; returns 0 on ready, nonzero with a
+    printed reason otherwise."""
+    state = detect_state()
+    if state == "ready":
+        log("module guard: ready, nothing to do")
+        return 0
+    if state == "needs_repair":
+        log("module guard: rebuilding vboxdrv for kernel %s" % KERNEL)
+        rc, _, err = run([VBOXDRV_SETUP, "setup"], timeout=900)
+        if rc == 0 and module_file() is not None:
+            log("module guard: rebuild ok")
+            return 0
+        log("module guard: rebuild failed rc=%s (%s)" % (rc, err.strip()[:200]))
+        return rc or 1
+    if state == "missing_headers":
+        log("module guard: no headers for %s; cannot compile, staying quiet" % KERNEL)
+        print("virtualbox module cannot be rebuilt for kernel %s: kernel headers "
+              "are missing on this image. this is a base-image gap, not a broken "
+              "install; the next image build that ships matching headers fixes it." % KERNEL)
+        return 1
+    if state == "not_installed":
+        print("virtualbox is not installed yet; run: sudo bunny-virtualbox install")
+        return 1
+    print("this base cannot carry the VirtualBox app (no rpm-ostree, no dnf layer path)")
+    return 1
+
+
+def repair():
+    rc = ensure_module()
+    if rc == 0:
+        print("repaired: vboxdrv is built for kernel %s" % KERNEL)
+    return rc
+
+
+def launch():
+    vboxmanage = vboxmanage_path()
+    if vboxmanage is None:
+        print("virtualbox is not installed yet; run: sudo bunny-virtualbox install")
+        return 1
+    if detect_state() == "needs_repair":
+        print("the virtualbox kernel module needs a rebuild first; running it now...")
+        if ensure_module() != 0:
+            print("rebuild did not succeed; launch aborted (see %s)" % LOG_FILE)
+            return 1
+    gui = os.path.join(VBOX_PREFIX, "virtualbox")
+    exe = gui if os.path.isfile(gui) else "virtualbox"
+    subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    print("virtualbox is opening")
+    return 0
+
+
+def status(as_json=False):
+    vboxmanage = vboxmanage_path()
+    state = detect_state()
+    info = {
+        "kernel": KERNEL,
+        "state": state,
+        "vboxmanage": vboxmanage,
+        "module_loaded": module_loaded(),
+        "module_file": module_file(),
+        "headers": headers_present(),
+        "rpm_ostree": rpm_ostree_present(),
+        "license_note": "a Windows license key is optional; Windows 11 installs "
+                        "and runs unactivated (watermark, limited personalization).",
+    }
+    if as_json:
+        print(json.dumps(info, indent=2))
+        return 0
+    print("kernel:        %s" % KERNEL)
+    print("state:         %s" % state)
+    print("VBoxManage:    %s" % (vboxmanage or "not installed"))
+    print("module loaded: %s" % ("yes" if info["module_loaded"] else "no"))
+    print("module file:   %s" % (info["module_file"] or "none for this kernel"))
+    print("headers:       %s" % ("present" if info["headers"] else "missing"))
+    print("rpm-ostree:    %s" % ("yes" if info["rpm_ostree"] else "no"))
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="bunny-virtualbox",
+                                     description="the BunnyOS VirtualBox app")
+    sub = parser.add_subparsers(dest="cmd")
+    sub.add_parser("status")
+    sub.add_parser("install")
+    sub.add_parser("repair")
+    sub.add_parser("ensure-module")
+    sub.add_parser("launch")
+    args = parser.parse_args(argv)
+    cmd = args.cmd or "status"
+    if cmd == "status":
+        return status()
+    if cmd == "install":
+        return install_interactive()
+    if cmd == "repair":
+        return repair()
+    if cmd == "ensure-module":
+        return ensure_module()
+    if cmd == "launch":
+        return launch()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
