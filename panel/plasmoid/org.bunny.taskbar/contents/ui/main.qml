@@ -124,6 +124,8 @@ Item {
                 width: Math.max(36, root.height - 10)
                 height: parent.height - 4
                 anchors.verticalCenter: parent.verticalCenter
+                scale: root.magFor(x + width / 2, glyph.width)
+                Behavior on scale { NumberAnimation { duration: 100 } }
 
                 Image {
                     id: glyph
@@ -160,36 +162,17 @@ Item {
             }
         }
 
-        Rectangle { width: 1; height: parent.height - 10; color: "#8FA8FF"; opacity: 0.35 }
+    }
 
-        // The clock, Mac-menu-bar style, two lines.
-        Item {
-            width: clockDay.implicitWidth + 12
-            height: parent.height - 4
-            anchors.verticalCenter: parent.verticalCenter
-
-            Column {
-                anchors.centerIn: parent
-                spacing: 0
-                Text {
-                    id: clockDay
-                    text: root.dayText
-                    color: root.galaxyPurple
-                    font.pixelSize: 9
-                    font.capitalization: Font.AllUppercase
-                    horizontalAlignment: Text.AlignHCenter
-                    anchors.horizontalCenter: parent.horizontalCenter
-                }
-                Text {
-                    text: root.timeText
-                    color: root.galaxyInk
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
-                    horizontalAlignment: Text.AlignHCenter
-                    anchors.horizontalCenter: parent.horizontalCenter
-                }
-            }
-        }
+    // the hover tracker for the dock magnification: NoButton, so it never
+    // eats a click; the icons' own MouseAreas keep working underneath
+    MouseArea {
+        anchors.fill: row
+        acceptedButtons: Qt.NoButton
+        hoverEnabled: true
+        z: 10
+        onPositionChanged: function (mouse) { root.hoverX = mouse.x }
+        onExited: root.hoverX = -1
     }
 
     // ---- Bun Bun's popup: a native Plasma dialog, panel-anchored ----------
@@ -275,6 +258,22 @@ Item {
     property var running: ({})
     property string bodyPose: "bunbun-body-idle.png"
 
+    // Dock magnification (pre50, the Mac dock look): the icon under the
+    // pointer grows, its neighbours ride the falloff, and everything is
+    // capped so nothing pokes out of the panel. hoverX is tracked by a
+    // NoButton MouseArea so real clicks always reach the icons.
+    property real hoverX: -1
+
+    function magFor(centerX, baseSize) {
+        if (hoverX < 0) { return 1 }
+        var d = Math.abs(centerX - hoverX)
+        var t = Math.max(0, 1 - d / 110)
+        if (t <= 0) { return 1 }
+        var cap = (baseSize > 0 && root.height > 8)
+                  ? Math.min(1.6, (root.height - 4) / baseSize) : 1.6
+        return 1 + (cap - 1) * t * t
+    }
+
     function toggleBunny() {
         bunnyPopup.visible = !bunnyPopup.visible
         if (bunnyPopup.visible) {
@@ -337,18 +336,4 @@ Item {
         })
     }
 
-    // The clock, ticked every 10 seconds.
-    property string dayText: ""
-    property string timeText: "--:--"
-    Timer {
-        interval: 10000
-        repeat: true
-        running: true
-        triggeredOnStart: true
-        onTriggered: {
-            var d = new Date()
-            root.dayText = Qt.formatDate(d, "ddd")
-            root.timeText = Qt.formatTime(d, "h:mm ap")
-        }
-    }
 }

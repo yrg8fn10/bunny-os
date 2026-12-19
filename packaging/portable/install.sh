@@ -212,6 +212,12 @@ if [[ -d "${HERE}/cursors" ]]; then
     run cp -a "${HERE}/plasmoid/org.bunny.taskbar" "${DESTDIR}/usr/share/plasma/plasmoids/org.bunny.taskbar"
     info "plasmoid : /usr/share/plasma/plasmoids/org.bunny.taskbar (native taskbar applet)"
   fi
+  if [[ -d "${HERE}/plasmoid/org.bunny.topbar" ]]; then
+    run install -d -m 0755 "${DESTDIR}/usr/share/plasma/plasmoids"
+    run rm -rf "${DESTDIR}/usr/share/plasma/plasmoids/org.bunny.topbar"
+    run cp -a "${HERE}/plasmoid/org.bunny.topbar" "${DESTDIR}/usr/share/plasma/plasmoids/org.bunny.topbar"
+    info "plasmoid : /usr/share/plasma/plasmoids/org.bunny.topbar (native top bar applet)"
+  fi
   if [[ -d "${HERE}/plasma-theme/Bunny" ]]; then
     run install -d -m 0755 "${DESTDIR}/usr/share/plasma/desktoptheme"
     run rm -rf "${DESTDIR}/usr/share/plasma/desktoptheme/Bunny"

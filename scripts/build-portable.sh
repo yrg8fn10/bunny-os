@@ -207,10 +207,12 @@ cp -a "${ROOT}/packaging/bazzite/decky-theme/bunny-cute" "${STAGE}/decky-theme/b
 #  bunny-taskbar-native can drop them into the user's plasma data dirs.
 mkdir -p "${STAGE}/plasmoid" "${STAGE}/plasma-theme"
 [[ -d "${ROOT}/panel/plasmoid/org.bunny.taskbar" ]] || die "missing ${ROOT}/panel/plasmoid/org.bunny.taskbar"
+[[ -d "${ROOT}/panel/plasmoid/org.bunny.topbar" ]] || die "missing ${ROOT}/panel/plasmoid/org.bunny.topbar"
 cp -a "${ROOT}/panel/plasmoid/." "${STAGE}/plasmoid/"
 [[ -d "${ROOT}/panel/plasma-theme/Bunny" ]] || die "missing ${ROOT}/panel/plasma-theme/Bunny"
 cp -a "${ROOT}/panel/plasma-theme/." "${STAGE}/plasma-theme/"
 [[ -f "${STAGE}/plasmoid/org.bunny.taskbar/metadata.json" ]] || die "plasmoid metadata missing"
+[[ -f "${STAGE}/plasmoid/org.bunny.topbar/metadata.json" ]] || die "top bar plasmoid metadata missing"
 [[ -f "${STAGE}/plasma-theme/Bunny/colors" ]] || die "plasma theme missing"
 
 # --- the neural voice (Piper, bundled so Bun Bun sounds human out of the box) ---

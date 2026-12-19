@@ -1,0 +1,24 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "ava@bunnyos.local",
+                "Name": "Bunny OS"
+            }
+        ],
+        "BugReportUrl": "",
+        "Description": "Bun Bun's top menu bar: her system menu button on the left (the Apple-logo spot is hers), the status and the clock on the right. Pairs with the Bunny dock on the bottom panel.",
+        "Icon": "org.bunny.taskbar",
+        "Id": "org.bunny.topbar",
+        "License": "MIT",
+        "Name": "Bunny top bar",
+        "ServiceTypes": [
+            "Plasma/Applet"
+        ],
+        "Version": "1.0"
+    },
+    "X-Plasma-API": "declarativeappletscript",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

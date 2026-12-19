@@ -81,6 +81,9 @@ APPS = {
     "browser":  {"name": "Browser",  "candidates": ("firefox", "chromium", "google-chrome-stable")},
     "terminal": {"name": "Terminal", "candidates": ("konsole", "gnome-terminal", "xterm")},
     "settings": {"name": "Settings", "candidates": ("systemsettings", "gnome-control-center")},
+    # pre50: the top bar's Bunny menu rows. Fixed binaries only, same rule.
+    "control-panel": {"name": "Control Panel", "candidates": ("bunny-panel",)},
+    "return-to-gaming": {"name": "Return to Gaming Mode", "candidates": ("bunny-return-to-gaming",)},
 }
 PROC_HINTS = {
     "steam": ("steam",),
@@ -125,6 +128,60 @@ def running_ids() -> dict[str, bool]:
         app_id: any(hint in seen for hint in hints)
         for app_id, hints in PROC_HINTS.items()
     }
+
+
+def system_state() -> dict:
+    """Battery + network state for the top bar, read straight from /sys.
+
+    Read-only, no commands, no Plasma engines needed: the Deck's battery
+    lives in /sys/class/power_supply/BAT*/capacity + status, and a real
+    network connection shows as a non-loopback interface with operstate up.
+    """
+    battery = {"present": False, "percent": 0, "plugged": False}
+    try:
+        best = None
+        for sup in sorted(Path("/sys/class/power_supply").glob("*")):
+            if not (sup / "capacity").is_file():
+                continue
+            try:
+                cap = int((sup / "capacity").read_text().strip())
+            except (OSError, ValueError):
+                continue
+            try:
+                status = (sup / "status").read_text().strip().lower()
+            except OSError:
+                status = ""
+            if best is None or cap > best[0]:
+                best = (cap, status)
+        if best is not None:
+            battery = {"present": True, "percent": best[0],
+                       "plugged": "charging" in best[1] or "full" in best[1]}
+    except OSError:
+        pass
+    net_seen = False
+    net_up = False
+    try:
+        for net in Path("/sys/class/net").iterdir():
+            if net.name == "lo":
+                continue
+            net_seen = True
+            try:
+                oper = (net / "operstate").read_text().strip().lower()
+            except OSError:
+                continue
+            if oper != "up":
+                continue
+            carrier = "1"
+            try:
+                carrier = (net / "carrier").read_text().strip()
+            except (OSError, ValueError):
+                pass
+            if carrier == "1":
+                net_up = True
+                break
+    except OSError:
+        pass
+    return {"battery": battery, "network": {"seen": net_seen, "up": net_up}}
 
 
 def launch(app_id: str) -> bool:
@@ -236,6 +293,9 @@ def make_handler(ui: Path, state: dict):
                 status, body = brain_request("GET", "/health", timeout=2.0)
                 self._json(200, {"alive": status == 200,
                                  "brain": body if status == 200 else {}})
+                return
+            if self.path == "/api/system":
+                self._json(200, system_state())
                 return
             entry = STATIC.get(self.path)
             if entry is None:
