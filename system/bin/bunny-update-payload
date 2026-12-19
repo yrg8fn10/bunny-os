@@ -1324,6 +1324,22 @@ def main():
                 "when it finishes")
             return 0
 
+    # In-flight marker (the Windows-style fallback): from here until the very
+    # end, an interrupted run (power cut, failed apply, reboot mid-swap) is a
+    # repairable state. bunny-update-recovery.service sees this marker on the
+    # next boot, shows the recovery screen, and re-applies from the cache.
+    try:
+        with open(os.path.join(args.state_dir, "update-in-flight.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"from": cur, "to": version,
+                       "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                                    time.gmtime()),
+                       "pid": os.getpid()},
+                      f, indent=2, sort_keys=True)
+            f.write("\n")
+    except Exception as e:
+        log("in-flight marker write failed: %r" % e)
+
     stage_root = os.path.join(args.state_dir, "stage")
     shutil.rmtree(stage_root, ignore_errors=True)
     top = safe_extract(archive, stage_root)
@@ -1978,6 +1994,39 @@ def main():
         except Exception as e:
             log("auto-apply install skipped: %r" % e)
 
+    # The Windows-style fallback: if a future apply is interrupted, the next
+    # boot shows the recovery message and finishes the update from cache.
+    # Self-healing boots, no user action needed.
+    rec_src = os.path.join(top, "bin", "bunny-update-recovery")
+    if os.path.isfile(rec_src):
+        try:
+            if args.staging:
+                raise RuntimeError("staging run: no systemd changes")
+            os.makedirs(args.bin_dir, exist_ok=True)
+            rec_dst = os.path.join(args.bin_dir, "bunny-update-recovery")
+            shutil.copy2(rec_src, rec_dst)
+            os.chmod(rec_dst, 0o755)
+            with open("/etc/systemd/system/bunny-update-recovery.service",
+                      "w") as f:
+                f.write("[Unit]\n"
+                        "Description=Bunny OS update auto-repair (Windows-style fallback)\n"
+                        "# Runs only when an interrupted apply left the in-flight"
+                        " marker behind,\n# so a healthy machine skips it entirely.\n"
+                        "ConditionPathExists=%s/update-in-flight.json\n"
+                        "After=local-fs.target\nBefore=display-manager.service\n\n"
+                        "[Service]\nType=oneshot\nExecStart=%s/bunny-update-recovery\n"
+                        "TimeoutStartSec=900\nStandardOutput=journal+console\n"
+                        "StandardError=journal+console\n\n"
+                        "[Install]\nWantedBy=multi-user.target\n"
+                        % (args.state_dir, args.bin_dir))
+            subprocess.run(["systemctl", "daemon-reload"], capture_output=True)
+            subprocess.run(["systemctl", "enable", "bunny-update-recovery.service"],
+                           capture_output=True)
+            log("auto-repair fallback installed (finishes an interrupted "
+                "update on the next boot)")
+        except Exception as e:
+            log("auto-repair install skipped: %r" % e)
+
     # bunhud runtime wheels land next to the code, importable from /opt.
     if not args.no_pylibs:
         bunhud_dir = os.path.join(args.opt_dir, "tools", "bunhud")
@@ -2107,6 +2156,12 @@ def main():
                       indent=2, sort_keys=True)
             f.write("\n")
         write_wiring_marker(version, args.state_dir)
+        # The apply survived to the end: the recovery marker is done being
+        # useful. Clear it so the next boot skips the auto-repair entirely.
+        try:
+            os.remove(os.path.join(args.state_dir, "update-in-flight.json"))
+        except OSError:
+            pass
         run_selftest(args)
         log("Bun Bun is now on %s; files on disk replaced (the same work 'bunny-upgrade' does)"
             % version)

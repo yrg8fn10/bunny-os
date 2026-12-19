@@ -53,7 +53,7 @@ safe_rmrf "${STAGE}"
 mkdir -p "${STAGE}/bin" "${STAGE}/ui" "${STAGE}/docs"
 
 # --- binaries ----------------------------------------------------------------
-for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-update-payload bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate bunny-return-to-gaming bunny-dock-display bunny-session bunnyctl; do
+for tool in bunny-panel bunny-panel-bridge bunny-setupd bunbun-join bunny-desktop-theme bunny-taskbar bunny-kidmode bunny-rewire bunny-boot-jingle bunny-upgrade bunny-update-payload bunny-update-recovery bunny-selftest bunny-panel-swap bunny-cursor-install bunny-css-doctor bunny-backup bunny-restore bunny-taskbar-native bunny-autoupdate bunny-return-to-gaming bunny-dock-display bunny-session bunnyctl; do
   src="${ROOT}/system/bin/${tool}"
   [[ -f "${src}" ]] || die "missing ${src}"
   install -m 0755 "${src}" "${STAGE}/bin/${tool}"

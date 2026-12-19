@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Bunny OS update auto-repair (the Windows-style fallback).
+
+If a payload apply was interrupted (power cut, failed apply, rebooted
+mid-swap), the updater leaves state-dir/update-in-flight.json behind. This
+runs once at every boot, BEFORE the login screen: when the marker is there it
+shows the recovery message, re-applies the payload (from the cached download,
+so no network is needed), and clears the marker on success.
+
+Design rules, chosen on purpose:
+  * Never blocks or fails the boot: every path exits 0.
+  * A stale marker (older than STALE_DAYS) is cleared without a repair run,
+    so an abandoned marker can never loop boots.
+  * A failed repair leaves the marker in place; the next boot tries again.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+MESSAGE = "Uh-oh, something went wrong. Please wait as BunnyOS is being fixed."
+FOLLOWUP = "Hang tight, the bunny is on it."
+DONE = "All fixed. BunnyOS is back in one piece."
+RETRY = "the fix needs another pass; the next boot takes another swing."
+STALE_DAYS = 7
+
+
+def log(msg):
+    print("[bunny-update-recovery] %s" % msg, flush=True)
+
+
+def marker_age_days(marker):
+    started = (marker or {}).get("started_utc", "")
+    try:
+        then = datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - then).total_seconds() / 86400.0
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Bunny OS update auto-repair")
+    ap.add_argument("--state-dir", default="/var/lib/bunny/updates")
+    ap.add_argument("--payload", default="/usr/local/bin/bunny-update-payload")
+    ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--dry-run", action="store_true",
+                    help="report what would happen; run nothing")
+    args = ap.parse_args()
+
+    path = os.path.join(args.state_dir, "update-in-flight.json")
+    if not os.path.isfile(path):
+        return 0
+    try:
+        with open(path, encoding="utf-8") as f:
+            marker = json.load(f)
+    except Exception as e:
+        log("unreadable in-flight marker (%r); leaving it for the next boot" % e)
+        return 0
+
+    if marker_age_days(marker) > STALE_DAYS:
+        try:
+            os.remove(path)
+            log("stale in-flight marker (%s -> %s, started %s); cleared"
+                % (marker.get("from"), marker.get("to"), marker.get("started_utc")))
+        except OSError as e:
+            log("could not clear the stale marker: %r" % e)
+        return 0
+
+    print(MESSAGE, flush=True)
+    print(FOLLOWUP, flush=True)
+    if args.dry_run:
+        log("dry-run: would re-apply %s -> %s from the cached download"
+            % (marker.get("from"), marker.get("to")))
+        return 0
+    if not os.path.isfile(args.payload):
+        log("updater not found at %s; leaving the marker for the next boot"
+            % args.payload)
+        return 0
+
+    log("interrupted apply found (%s -> %s, started %s); re-applying from cache"
+        % (marker.get("from"), marker.get("to"), marker.get("started_utc")))
+    try:
+        rc = subprocess.run(
+            [sys.executable, args.payload, "--yes"],
+            timeout=args.timeout).returncode
+    except subprocess.TimeoutExpired:
+        log("repair run timed out after %ss; %s" % (args.timeout, RETRY))
+        return 0
+    except Exception as e:
+        log("repair run failed to start: %r; %s" % (e, RETRY))
+        return 0
+
+    if rc == 0:
+        try:
+            os.remove(path)
+        except OSError as e:
+            log("repair finished but the marker clear failed: %r" % e)
+        try:
+            with open(os.path.join(args.state_dir, "last-recovery.json"), "w",
+                      encoding="utf-8") as f:
+                json.dump({"repaired_utc": time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "from": marker.get("from"), "to": marker.get("to")},
+                    f, indent=2, sort_keys=True)
+                f.write("\n")
+        except OSError:
+            pass
+        print(DONE, flush=True)
+        log("repair finished; marker cleared")
+    else:
+        log("repair run exited %s; %s" % (rc, RETRY))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

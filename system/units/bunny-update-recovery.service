@@ -1,0 +1,20 @@
+[Unit]
+Description=Bunny OS update auto-repair (Windows-style fallback)
+Documentation=file:///usr/share/doc/bunny-os/STEAMDECK.md
+# Runs only when an interrupted apply left the in-flight marker behind, so a
+# healthy machine skips it entirely and boots at full speed.
+ConditionPathExists=/var/lib/bunny/updates/update-in-flight.json
+After=local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/bunny-update-recovery
+TimeoutStartSec=900
+# The message should be visible on the console before the login screen,
+# Windows-auto-repair style.
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
