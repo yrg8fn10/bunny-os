@@ -47,6 +47,7 @@ REQUIRED=(
   "system/bin/bunny-session"
   "system/bin/bunny-panel"
   "system/bin/bunny-panel-bridge"
+  "system/bin/bunny-panel-shell"
   "system/bin/bunnyctl"
   "system/lib/bunny_sessiond.py"
   "system/lib/bunny_input_agent.py"

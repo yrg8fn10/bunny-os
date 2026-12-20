@@ -22,7 +22,7 @@ else
   UI_DIR="/opt/bunny/panel/ui"
 fi
 UI_FILE="${UI_DIR}/index.html"
-NATIVE_SHELL="${BUNNY_PANEL_SHELL:-/usr/lib/bunny/panel-shell}"
+NATIVE_SHELL="${BUNNY_PANEL_SHELL:-/usr/local/bin/bunny-panel-shell}"
 BRIDGE="${BUNNY_PANEL_BRIDGE:-/usr/local/bin/bunny-panel-bridge}"
 PORT="${BUNNY_PANEL_PORT:-8421}"
 KIOSK=0
@@ -79,7 +79,7 @@ fi
 if (( ! SETUP )) && [[ -x "${NATIVE_SHELL}" ]]; then
   log "using native shell ${NATIVE_SHELL}"
   # Pass the UI *directory*: the native shell serves it (and starts the bridge) itself.
-  exec "${NATIVE_SHELL}" --ui "${UI_DIR}"
+  exec "${NATIVE_SHELL}" --ui "${UI_DIR}" ${KIOSK:+--fullscreen}
 fi
 
 # Any Chromium-family browser works. Bazzite and SteamOS may only have the
