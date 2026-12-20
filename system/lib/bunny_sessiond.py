@@ -1104,16 +1104,30 @@ class BunnyService:
     # -- helpers ------------------------------------------------------------
     def _active_user(self) -> str:
         # The daemon-owned drop-in wins; fall back to the build-time seed.
+        # A drop-in naming a user that does not exist (portable installs have
+        # no bunny account) must not win: skip it and keep resolving.
         for candidate in (self.paths.sddm_dropin,
                           Path("/etc/sddm.conf.d/10-bunny.conf")):
             try:
                 for line in candidate.read_text("utf-8").splitlines():
                     if line.strip().startswith("User="):
                         value = line.split("=", 1)[1].strip()
-                        if value:
+                        if value and _user_exists(value):
                             return value
             except OSError:
                 continue
+        # Portable installs (Bazzite and friends) never get a bunny account:
+        # honour the host's autologin user, then any real human account,
+        # before falling back to the seeded name.
+        if _user_exists("bunny"):
+            return "bunny"
+        autologin = _autologin_user()
+        if autologin:
+            return autologin
+        human = _first_human_user()
+        if human:
+            LOG.info("no drop-in user available; running as %s", human)
+            return human
         return "bunny"
 
     def _user_env(self) -> tuple[str, dict[str, str]]:
@@ -1143,13 +1157,54 @@ class BunnyService:
 
     def _user_systemctl(self, action: str, unit: str) -> None:
         name, env = self._user_env()
+        if os.geteuid() == 0 and name != "root" and shutil.which("runuser"):
+            argv = ["runuser", "-u", name, "--", "systemctl", "--user", action, unit]
+        else:
+            argv = ["systemctl", "--user", action, unit]
         subprocess.run(
-            ["runuser", "-u", name, "--", "systemctl", "--user", action, unit],
+            argv,
             env=env, check=False, timeout=30, capture_output=True, text=True,
         )
 
     def _systemctl(self, *args: str) -> None:
         self.modes._systemctl(*args)
+
+
+def _autologin_user() -> str | None:
+    """The host's own SDDM autologin user, when one is configured."""
+    try:
+        dropins = sorted(Path("/etc/sddm.conf.d").glob("*.conf"))
+    except OSError:
+        return None
+    for path in dropins:
+        try:
+            lines = path.read_text("utf-8").splitlines()
+        except OSError:
+            continue
+        section = ""
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                section = stripped[1:-1].strip().lower()
+                continue
+            if section == "autologin" and stripped.startswith("User="):
+                value = stripped.split("=", 1)[1].strip()
+                if value and _user_exists(value):
+                    return value
+    return None
+
+
+def _first_human_user() -> str | None:
+    """The first real login account (uid 1000-59999) with a home directory."""
+    for entry in pwd.getpwall():
+        if not (1000 <= entry.pw_uid < 60000) or entry.pw_name == "nobody":
+            continue
+        if entry.pw_shell.endswith(("nologin", "false")):
+            continue
+        if not Path(entry.pw_dir).is_dir():
+            continue
+        return entry.pw_name
+    return None
 
 
 def _user_exists(name: str) -> bool:
