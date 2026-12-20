@@ -198,6 +198,10 @@ CHROME_ARGS=(
   --touch-events=enabled
   --overscroll-history-navigation=0
   --disable-pinch
+  # Own profile: a dedicated user-data-dir forces a separate Chromium instance,
+  # so the panel can never delegate into (or hijack) the user's normal browser,
+  # and a stale shared profile can't break the panel either.
+  --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/bunny/panel-profile"
 )
 # The Deck (cage/gamescope) and Bazzite's KDE session are Wayland; a desktop
 # session on X11 must not be given the Ozone flag or Chromium refuses to start.
