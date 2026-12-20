@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""bunny-panel-shell - Bun Bun's own window. No browser.
+
+Opens the local control panel (http://127.0.0.1:8421/) inside an embedded
+webview: a real application window with its own process and icon, no Chrome,
+no tabs, no address bar, no user profile, and no internet needed. The panel
+UI and Bun Bun's brain are both local, so this keeps running with the network
+unplugged.
+
+Renderer order (first available wins):
+  1. WebKitGTK    (python3-gi + gir1.2-webkit2)
+  2. Qt WebEngine (PySide6 / PyQt6)
+Falls back to Chromium in --app mode (chromeless) only if no embedded renderer
+exists, so there is always a window.
+
+Exit: 0 ok | 3 no embedded renderer (caller may fall back) | 1 failure.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+PORT = os.environ.get("BUNNY_PANEL_PORT", "8421")
+DEFAULT_URL = os.environ.get("BUNNY_PANEL_URL", f"http://127.0.0.1:{PORT}/")
+
+
+def ui_dir() -> str:
+    env = os.environ.get("BUNNY_PANEL_UI")
+    if env and os.path.isfile(os.path.join(env, "index.html")):
+        return env
+    for cand in ("/opt/bunbun/panel/ui", "/opt/bunny/panel/ui"):
+        if os.path.isfile(os.path.join(cand, "index.html")):
+            return cand
+    return ""
+
+
+def reachable(url: str, timeout: float = 0.6) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.status < 500
+    except Exception:
+        return False
+
+
+def wait_reachable(url: str, secs: float = 8.0) -> bool:
+    end = time.time() + secs
+    while time.time() < end:
+        if reachable(url):
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def ensure_server(url: str, ui: str, kiosk: bool) -> list[subprocess.Popen]:
+    """Start the panel's own server if nothing is answering yet. Returns the
+    children we spawned so the caller can reap them."""
+    if reachable(url):
+        return []
+    kids: list[subprocess.Popen] = []
+    bridge = os.environ.get("BUNNY_PANEL_BRIDGE", "/usr/local/bin/bunny-panel-bridge")
+    if ui and os.access(bridge, os.X_OK):
+        kids.append(subprocess.Popen([bridge, "--port", PORT, "--ui", ui]))
+        if wait_reachable(url):
+            return kids
+        kids[-1].terminate()
+        kids.clear()
+    if ui and shutil.which("python3"):
+        kids.append(subprocess.Popen(
+            [sys.executable, "-m", "http.server", PORT, "--bind", "127.0.0.1", "--directory", ui]))
+        if wait_reachable(url):
+            return kids
+    return kids
+
+
+def run_webkit(url: str, fullscreen: bool) -> int:
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        WebKit = None
+        for ver in ("4.1", "4.0"):
+            try:
+                gi.require_version("WebKit2", ver)
+                from gi.repository import WebKit2 as WebKit
+                break
+            except ValueError:
+                WebKit = None
+        if WebKit is None:
+            return 3
+        from gi.repository import Gtk, GLib, Gdk
+    except Exception:
+        return 3
+
+    win = Gtk.Window(title="Bun Bun")
+    win.set_default_size(1280, 800)
+    win.set_position(Gtk.WindowPosition.CENTER)
+    try:
+        win.set_icon_name("bunny")
+    except Exception:
+        pass
+    view = WebKit.WebView()
+    bg = Gdk.RGBA()
+    bg.parse("#121018") if hasattr(bg, "parse") else None
+    try:
+        view.set_background_color(bg)
+    except Exception:
+        pass
+
+    def on_load_failed(_view, _event, _uri, error, *_a):
+        print(f"bunny-panel-shell: load failed, retrying ({error.message})", file=sys.stderr)
+        GLib.timeout_add(400, lambda: (view.load_uri(url), False)[1])
+        return True
+
+    view.connect("load-failed", on_load_failed)
+    win.add(view)
+    if fullscreen:
+        win.fullscreen()
+    win.connect("destroy", Gtk.main_quit)
+    view.load_uri(url)
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+def run_qt(url: str, fullscreen: bool) -> int:
+    try:
+        from PySide6.QtWidgets import QApplication, QMainWindow
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+    except Exception:
+        try:
+            from PyQt6.QtWidgets import QApplication, QMainWindow
+            from PyQt6.QtWebEngineWidgets import QWebEngineView
+        except Exception:
+            return 3
+
+    app = QApplication(sys.argv)
+    win = QMainWindow()
+    win.setWindowTitle("Bun Bun")
+    view = QWebEngineView()
+    view.load(url)
+    win.setCentralWidget(view)
+    if fullscreen:
+        win.showFullScreen()
+    else:
+        win.resize(1280, 800)
+        win.show()
+    return app.exec()
+
+
+def run_chromium_app(url: str, fullscreen: bool) -> int:
+    """Last-resort window: a chromeless app window on its own profile, never the
+    user's browsing session."""
+    for cand in ("chromium-browser", "chromium", "google-chrome-stable", "google-chrome"):
+        exe = shutil.which(cand)
+        if not exe:
+            continue
+        profile = os.path.join(os.environ.get("XDG_DATA_HOME",
+                                              os.path.expanduser("~/.local/share")),
+                               "bunny", "panel-profile")
+        args = [exe, f"--app={url}", "--no-first-run", "--no-default-browser-check",
+                "--password-store=basic", f"--user-data-dir={profile}"]
+        if fullscreen:
+            args += ["--kiosk", "--start-fullscreen"]
+        print("bunny-panel-shell: no embedded renderer; using a chromeless window", file=sys.stderr)
+        return subprocess.call(args)
+    return 3
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="bunny-panel-shell")
+    ap.add_argument("--url", default=DEFAULT_URL)
+    ap.add_argument("--ui", default=None, help="panel UI dir (default: autodetect)")
+    ap.add_argument("--fullscreen", action="store_true")
+    ap.add_argument("--check", action="store_true", help="report renderer availability and exit")
+    args = ap.parse_args()
+
+    ui = args.ui or ui_dir()
+    if ui and os.path.isdir(ui) and os.path.isfile(os.path.join(ui, "index.html")):
+        pass
+    elif ui:
+        print(f"bunny-panel-shell: no index.html under {ui}", file=sys.stderr)
+
+    kids = ensure_server(args.url, ui, args.fullscreen)
+    try:
+        rc = run_webkit(args.url, args.fullscreen)
+        if rc == 3:
+            rc = run_qt(args.url, args.fullscreen)
+        if rc == 3:
+            rc = run_chromium_app(args.url, args.fullscreen)
+        return 0 if rc == 0 else rc
+    finally:
+        for k in kids:
+            try:
+                k.send_signal(signal.SIGTERM)
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

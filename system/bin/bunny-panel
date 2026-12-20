@@ -78,7 +78,8 @@ fi
 # goes through Chromium.
 if (( ! SETUP )) && [[ -x "${NATIVE_SHELL}" ]]; then
   log "using native shell ${NATIVE_SHELL}"
-  exec "${NATIVE_SHELL}" --ui "${UI_FILE}"
+  # Pass the UI *directory*: the native shell serves it (and starts the bridge) itself.
+  exec "${NATIVE_SHELL}" --ui "${UI_DIR}"
 fi
 
 # Any Chromium-family browser works. Bazzite and SteamOS may only have the
