@@ -863,7 +863,7 @@ def install_extras(top, args=None):
         except Exception:
             log("theme system mirror skipped (read-only /usr); home copy is live")
 
-UPDATER_REVISION = 10
+UPDATER_REVISION = 11
 SELF_URL = "https://archive.org/download/bun-bun-os-updates/bunny-update-payload"
 
 AGENT_UNIT = """[Unit]
@@ -1458,6 +1458,71 @@ def main():
                 log("dock + helper tools installed (%d)" % n)
         except Exception as e:
             log("tool install skipped: %r" % e)
+
+    # The panel UI also lives at ${LIB}/ui for Decks whose first install
+    # predates the Control Panel: the bunny-setupd.service unit written then
+    # pins BUNNY_PANEL_UI to that path, and the launcher honours it over the
+    # /opt copy. The moves list above lands ui/ at /opt/bunbun/panel/ui only,
+    # so those Decks kept reporting "missing UI at
+    # /usr/local/lib/bunny/ui/index.html" (the Dec 19 report). Land the tree
+    # in both places, reading from the /opt copy (top/ui already moved).
+    opt_ui = os.path.join(args.opt_dir, "panel", "ui")
+    if os.path.isdir(opt_ui):
+        try:
+            lib_ui = os.path.join(args.lib_dir, "ui")
+            os.makedirs(lib_ui, exist_ok=True)
+            m = 0
+            for root, _dirs, files in os.walk(opt_ui):
+                rel = os.path.relpath(root, opt_ui)
+                troot = lib_ui if rel == "." else os.path.join(lib_ui, rel)
+                os.makedirs(troot, exist_ok=True)
+                for fn in files:
+                    s = os.path.join(root, fn)
+                    d = os.path.join(troot, fn)
+                    if copy_if_changed(s, d):
+                        os.chmod(d, 0o644)
+                    m += 1
+            log("panel UI mirrored to %s (%d files)" % (lib_ui, m))
+        except Exception:
+            log("panel UI lib mirror skipped: %r" % traceback.format_exc().replace("\n", " | "))
+
+    # Older install.sh units pin BUNNY_PANEL_UI at ${LIB}/ui even when that
+    # tree never filled in; point stale pins at the /opt copy the launcher
+    # prefers. Best effort: a missed rewrite only leaves the mirror above
+    # doing the work.
+    try:
+        import glob as _glob
+        for unit in sorted(_glob.glob("/etc/systemd/system/bunny-*.service")) \
+                + sorted(_glob.glob("/usr/local/lib/systemd/user/bunny-*.service")):
+            try:
+                with open(unit, encoding="utf-8") as f:
+                    body = f.read()
+            except OSError:
+                continue
+            if "BUNNY_PANEL_UI=" not in body:
+                continue
+            new = body.replace("BUNNY_PANEL_UI=${LIB}/ui",
+                               "BUNNY_PANEL_UI=" + opt_ui)
+            if new != body:
+                with open(unit, "w", encoding="utf-8") as f:
+                    f.write(new)
+                log("panel UI env rewritten in %s" % unit)
+    except Exception:
+        pass
+
+    # /etc/bunny/version is the daemon's minimal fallback read; a
+    # channel-upgraded Deck may never have run install.sh, so seed it here.
+    try:
+        if staged_version:
+            vpath = "/etc/bunny/version"
+            if not os.path.exists(vpath):
+                os.makedirs(os.path.dirname(vpath), exist_ok=True)
+                with open(vpath, "w", encoding="utf-8") as f:
+                    f.write(staged_version + "\n")
+                os.chmod(vpath, 0o644)
+                log("version marker written (%s)" % staged_version)
+    except Exception:
+        log("version marker skipped: %r" % traceback.format_exc().replace("\n", " | "))
 
     # The session brain (bunny-sessiond): the ISO lays these down at first
     # boot, but a channel-upgraded Deck never ran install.sh, so land them on
