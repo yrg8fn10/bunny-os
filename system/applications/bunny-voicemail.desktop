@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Bun's Voicemail
+GenericName=Answering Machine
+Comment=When a call is missed, Bun answers, takes the message and saves it
+Exec=bunny-voicemail inbox
+TryExec=bunny-voicemail
+Icon=mail-unread
+Terminal=true
+Categories=Network;Utility;
+Keywords=bunny;voicemail;answering machine;missed call;

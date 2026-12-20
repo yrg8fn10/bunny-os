@@ -1,0 +1,818 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  bunny-voicemail - the BunnyOS answering machine.
+#
+#  When a call is missed, Bun Bun answers it the Android way: she speaks the
+#  greeting in HER OWN voice (the OS TTS pipeline, kid register and all),
+#  offers the menu ("press 1 to hop back to the ringing, or just leave a
+#  message after the tone"), records what the caller says, saves it to the
+#  inbox and pings the user: "Bun missed your call, message saved."
+#
+#  One command, five verbs, transport-agnostic:
+#    status     what the machine is working with (voice backend, inbox, socket)
+#    inbox      the saved messages, newest last
+#    play N     play message N (or "last") through the usual players
+#    demo       run the whole flow three ways with no real call needed:
+#               press-1 ringback, press-0 hangup, and a spoken message that
+#               ends in a real DTMF "#" tone (the decoder proves itself)
+#    serve      run the service: a unix socket accepts JSON call events
+#               {"caller": "...", "keys": [...]} and runs the flow, one call
+#               at a time; whatever brings a call (companion bridge now, real
+#               telephony later) hands it here
+#
+#  How the flow works (the state machine, transport-agnostic):
+#    answer -> greeting (Bun Bun's voice) -> menu window (~8s)
+#      press 1  -> ringback: chirp + a "ring them back" notification
+#      press 0  -> polite hangup tone, nothing saved
+#      else/timeout -> record beep, record (max 2 min, stops on 1.5s of
+#               silence or a DTMF "#"), save, notify
+#
+#  DTMF is decoded with a small Goertzel detector (pure stdlib), so presses
+#  arriving as audio tones work with no extra dependency; transports that
+#  already know the digit just pass it in "keys".
+#
+#  House rules (same as every bunny tool):
+#    - never block boot or the session: the service is on-demand, a failed
+#      call logs and returns, the machine stays up
+#    - free tools only: the voice is the OS's own local pipeline, the beep is
+#      synthesized in code, no network anywhere in the flow
+#    - honest states: no voice backend -> the flow still runs, the greeting
+#      step is logged as silent instead of pretending
+#
+#  Greeting text: config voicemail_greeting, env BUNBUN_VOICEMAIL_GREETING,
+#  or --greeting-text.  Log: /var/lib/bunny/logs/voicemail.log (fallback /tmp).
+# =============================================================================
+import argparse
+import array
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+from pathlib import Path
+
+DEFAULT_GREETING = (
+    "Sorry, the Chief Carrot Officer can't come to the phone right now. "
+    "Press 1 to hop back to the ringing, or just leave a message after the "
+    "tone and I'll get back to you.")
+NOTIFY_SAVED = "Bun missed your call, message saved."
+NOTIFY_RINGBACK = "Bun answered your call: press 1 means ring them back."
+
+MENU_WINDOW = 8.0          # seconds to wait for a menu key
+MAX_MESSAGE = 120.0        # seconds of caller message we keep
+SILENCE_STOP = 1.5         # seconds of quiet that ends a message
+RATE = 8000                # working sample rate (mono, 16-bit)
+DTMF_THRESHOLD = 0.02      # relative power a tone must reach
+SPEECH_THRESHOLD = 300     # RMS below this counts as silence
+
+LOG_DIR = "/var/lib/bunny/logs"
+LOG_FILE = os.path.join(LOG_DIR, "voicemail.log")
+
+PLAYERS = (
+    ("pw-play", ["--volume"]),
+    ("paplay", []),
+    ("aplay", ["-q"]),
+)
+
+# DTMF: row frequency, column frequency per key.
+DTMF_ROWS = (697.0, 770.0, 852.0, 941.0)
+DTMF_COLS = (1209.0, 1336.0, 1477.0)
+DTMF_KEYS = {
+    (0, 0): "1", (0, 1): "2", (0, 2): "3",
+    (1, 0): "4", (1, 1): "5", (1, 2): "6",
+    (2, 0): "7", (2, 1): "8", (2, 2): "9",
+    (3, 0): "*", (3, 1): "0", (3, 2): "#",
+}
+
+
+def log(msg):
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        target = LOG_FILE
+    except OSError:
+        target = "/tmp/bunny-voicemail.log"
+    try:
+        with open(target, "a", encoding="utf-8") as fh:
+            fh.write("%s [bunny-voicemail] %s\n"
+                     % (time.strftime("%FT%TZ", time.gmtime()), msg))
+    except OSError:
+        pass
+
+
+def state_dir():
+    """Where the inbox lives: /var/lib/bunny as root, XDG data otherwise."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        base = Path("/var/lib/bunny/voicemail")
+    else:
+        base = (Path(os.environ.get("XDG_DATA_HOME",
+                                     Path.home() / ".local" / "share"))
+                / "bunny" / "voicemail")
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def load_os_voice():
+    """Best effort: the OS's own voice pipeline (config + backends + dsp).
+
+    Returns (config, detect, dsp) or (None, None, None); the flow keeps
+    working without it, the greeting step is just logged as silent.
+    """
+    here = Path(__file__).resolve()
+    candidates = [os.environ.get("BUNBUN_LIB")]
+    for parent in here.parents[:4]:
+        candidates.append(str(parent / "bunbun"))
+    candidates += ["/usr/local/lib/bunbun", "/usr/lib/bunbun"]
+    for cand in candidates:
+        if cand and Path(cand).is_dir():
+            sys.path.insert(0, cand)
+            break
+    try:
+        from bunbun.config import load_config
+        from bunbun.tts import dsp
+        from bunbun.tts.backends import detect
+        return load_config(), detect, dsp
+    except Exception:
+        return None, None, None
+
+
+# --------------------------------------------------------------------------
+# little synth and decode helpers (pure stdlib)
+# --------------------------------------------------------------------------
+def tone_wav(path, freq, seconds, rate=RATE, amplitude=9000):
+    """Write a short sine beep. The press-1 chirp, the record beep, hangup."""
+    total = int(rate * seconds)
+    frames = array.array("h", (0 for _ in range(total)))
+    for i in range(total):
+        frames[i] = int(amplitude * math.sin(2 * math.pi * freq * i / rate))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(frames.tobytes())
+    return path
+
+
+def goertzel_power(samples, rate, freq):
+    """Normalized power of `freq` in a mono sample block."""
+    if not samples:
+        return 0.0
+    w = 2.0 * math.pi * freq / rate
+    coeff = 2.0 * math.cos(w)
+    s1 = s2 = 0.0
+    for x in samples:
+        s0 = x + coeff * s1 - s2
+        s2, s1 = s1, s0
+    return (s1 * s1 + s2 * s2 - coeff * s1 * s2) / (len(samples) ** 2 * 4.0)
+
+
+def decode_dtmf(samples, rate=RATE):
+    """One DTMF key from a mono sample block, or None.
+
+    The loudest row and the loudest column must both be well above the
+    floor and clearly ahead of their runners-up, or we say nothing: a
+    misdial that hangs up on a caller is worse than a missed press.
+    """
+    if len(samples) < int(rate * 0.05):
+        return None
+    row_p = [goertzel_power(samples, rate, f) for f in DTMF_ROWS]
+    col_p = [goertzel_power(samples, rate, f) for f in DTMF_COLS]
+    best_r = max(range(4), key=lambda i: row_p[i])
+    best_c = max(range(3), key=lambda i: col_p[i])
+    if row_p[best_r] < DTMF_THRESHOLD or col_p[best_c] < DTMF_THRESHOLD:
+        return None
+    seconds = sorted(row_p, reverse=True)
+    thirds = sorted(col_p, reverse=True)
+    if seconds[1] > 0 and seconds[1] / seconds[0] > 0.5:
+        return None
+    if thirds[1] > 0 and thirds[1] / thirds[0] > 0.5:
+        return None
+    return DTMF_KEYS[(best_r, best_c)]
+
+
+def dtmf_tone_frames(key, seconds=0.25, rate=RATE, amplitude=11000):
+    """Synthesize one DTMF key as PCM frames (two sines summed)."""
+    row, col = None, None
+    for (r, c), k in DTMF_KEYS.items():
+        if k == key:
+            row, col = DTMF_ROWS[r], DTMF_COLS[c]
+    if row is None:
+        return array.array("h")
+    total = int(rate * seconds)
+    out = array.array("h", (0 for _ in range(total)))
+    for i in range(total):
+        s = (math.sin(2 * math.pi * row * i / rate)
+             + math.sin(2 * math.pi * col * i / rate)) * amplitude / 2.0
+        out[i] = int(max(-32768, min(32767, s)))
+    return out
+
+
+def wav_frames(path):
+    """(mono frames, rate) of a wav file, or (None, 0) if unreadable."""
+    try:
+        with wave.open(str(path), "rb") as w:
+            rate = w.getframerate()
+            n = w.getnframes()
+            nch = w.getnchannels()
+            width = w.getsampwidth()
+            raw = w.readframes(n)
+    except (wave.Error, OSError):
+        return None, 0
+    if width != 2:
+        return None, rate
+    frames = array.array("h")
+    frames.frombytes(raw)
+    if nch > 1:
+        mono = array.array("h", (0 for _ in range(len(frames) // nch)))
+        for i in range(len(mono)):
+            mono[i] = frames[i * nch]
+        frames = mono
+    return frames, rate
+
+
+def wav_duration(path):
+    frames, rate = wav_frames(path)
+    if frames is None or not rate:
+        return 0.0
+    return len(frames) / float(rate)
+
+
+def concat_wavs(paths, out, gap_seconds=0.25):
+    """Concatenate mono 16-bit wavs (same rate) with a short gap."""
+    out = Path(out)
+    if not paths:
+        return False
+    rate = None
+    chunks = []
+    for p in paths:
+        frames, r = wav_frames(p)
+        if frames is None:
+            continue
+        rate = r if rate is None else rate
+        chunks.append(frames)
+        chunks.append(array.array("h", (0 for _ in range(int(rate * gap_seconds)))))
+    if rate is None or not chunks:
+        return False
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        for frames in chunks:
+            w.writeframes(frames.tobytes())
+    return True
+
+
+# --------------------------------------------------------------------------
+# the greeting: Bun Bun's own voice, cached
+# --------------------------------------------------------------------------
+def split_lines(text, limit=70):
+    """Split the greeting into short synth calls (sentence sized).
+
+    Long single-shot synthesis is the one thing small RAM boxes choke on;
+    sentence-sized calls with a stitched gap sound the same and never OOM.
+    """
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", text or "") if p.strip()]
+    if not parts:
+        return []
+    lines, buf = [], ""
+    for part in parts:
+        cand = (buf + " " + part).strip() if buf else part
+        if len(cand) > limit and buf:
+            lines.append(buf)
+            buf = part
+        else:
+            buf = cand
+    if buf:
+        lines.append(buf)
+    # a run with no sentence marks still cannot exceed the cap: wrap it
+    capped = []
+    for line in lines:
+        while len(line) > limit:
+            cut = line.rfind(" ", 0, limit)
+            if cut <= 0:
+                cut = limit
+            capped.append(line[:cut].strip())
+            line = line[cut:].strip()
+        if line:
+            capped.append(line)
+    return capped
+
+
+class Greeting:
+    """Render the greeting with the OS voice pipeline, cache the result."""
+
+    def __init__(self, text, cache_dir, backend, dsp, pitch=1.18):
+        self.text = (text or "").strip()
+        self.cache_dir = Path(cache_dir)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.backend = backend
+        self.dsp = dsp
+        self.pitch = pitch
+        self.synth_calls = 0
+
+    def render(self):
+        """(wav path or None, backend name). Never raises."""
+        name = getattr(self.backend, "name", "none")
+        key = hashlib.sha1(("%s|%s|%s" % (self.text, self.pitch, name))
+                           .encode("utf-8")).hexdigest()[:16]
+        cached = self.cache_dir / ("greeting_%s.wav" % key)
+        if cached.is_file() and cached.stat().st_size > 0:
+            return cached, name
+        if self.backend is None or not self.backend.available():
+            log("greeting: no TTS backend; this call runs silent")
+            return None, name
+        try:
+            parts = []
+            with tempfile.TemporaryDirectory() as td:
+                td = Path(td)
+                for i, line in enumerate(split_lines(self.text)):
+                    raw = td / ("line%d.wav" % i)
+                    if not self.backend.synthesize(line, raw):
+                        log("greeting: synth failed on line %d" % i)
+                        return None, name
+                    self.synth_calls += 1
+                    shaped = td / ("shape%d.wav" % i)
+                    use = raw
+                    if self.dsp is not None:
+                        if self.dsp.shape(raw, shaped, pitch=self.pitch):
+                            use = shaped
+                    parts.append(use)
+                if not concat_wavs(parts, cached):
+                    log("greeting: stitch failed")
+                    return None, name
+            log("greeting: rendered %d line(s) with %s (pitch %.2f)"
+                % (len(parts), name, self.pitch))
+            return cached, name
+        except Exception as exc:  # never break the call over decoration
+            log("greeting failed: %r" % (exc,))
+            return None, name
+
+
+# --------------------------------------------------------------------------
+# sinks: where audio goes (speaker, or a log line when there is none)
+# --------------------------------------------------------------------------
+class NullSink:
+    """No audio device reachable: the flow logs instead of failing."""
+
+    def play(self, path, duration=0.0):
+        log("audio: no sink, skipped %s" % Path(path).name)
+        return False
+
+
+class SpeakerSink(NullSink):
+    """Play through whatever the desktop uses (pw-play / paplay / aplay)."""
+
+    def play(self, path, duration=0.0):
+        for player, prefix in PLAYERS:
+            if not shutil.which(player):
+                continue
+            try:
+                proc = subprocess.run(
+                    [player] + prefix + [str(path)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=max(30.0, duration + 15.0), check=False)
+                if proc.returncode == 0:
+                    return True
+            except (OSError, subprocess.SubprocessError) as exc:
+                log("audio: %s failed: %r" % (player, exc))
+        log("audio: no player worked for %s" % Path(path).name)
+        return False
+
+
+def notify(text):
+    """Desktop notification, best effort; the log always records it."""
+    log("notify: %s" % text)
+    binary = shutil.which("notify-send")
+    if binary:
+        try:
+            subprocess.run([binary, "Bun Bun", text],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL,
+                           timeout=10, check=False)
+            return True
+        except (OSError, subprocess.SubprocessError) as exc:
+            log("notify failed: %r" % (exc,))
+    return False
+
+
+# --------------------------------------------------------------------------
+# the machine itself
+# --------------------------------------------------------------------------
+class Machine:
+    """The answering machine. Transport-agnostic: audio and keys come in as
+    callables, sound goes out through a sink, people are told via notify."""
+
+    def __init__(self, greeting, sink=None, max_message=MAX_MESSAGE,
+                 silence_stop=SILENCE_STOP, menu_window=MENU_WINDOW):
+        self.greeting = greeting
+        self.sink = sink or NullSink()
+        self.max_message = max_message
+        self.silence_stop = silence_stop
+        self.menu_window = menu_window
+
+    def handle_call(self, caller, key_feed=None, audio_source=None,
+                    do_notify=True):
+        """Run one call to completion. Returns a result dict, never raises."""
+        result = {"caller": caller, "started": time.strftime("%FT%TZ", time.gmtime()),
+                  "choice": None, "file": None, "seconds": 0.0}
+        log("call: %s is being answered by Bun" % caller)
+        path, backend_name = self.greeting.render()
+        duration = wav_duration(path) if path else 0.0
+        if path:
+            self.sink.play(path, duration)
+        result["greeting_backend"] = backend_name
+
+        digit = self._await_digit(self.menu_window, key_feed, audio_source)
+        if digit == "1":
+            log("menu: press 1 -> ringback")
+            chirp = self._temp_wav("chirp")
+            tone_wav(chirp, 880, 0.35)
+            self.sink.play(chirp, 0.35)
+            result["choice"] = "ringback"
+            if do_notify:
+                notify(NOTIFY_RINGBACK)
+            return result
+        if digit == "0":
+            log("menu: press 0 -> polite hangup")
+            bye = self._temp_wav("bye")
+            tone_wav(bye, 440, 0.5)
+            self.sink.play(bye, 0.5)
+            result["choice"] = "hangup"
+            return result
+
+        log("menu: no key (%r) -> record" % digit)
+        beep = self._temp_wav("beep")
+        tone_wav(beep, 440, 0.4)
+        self.sink.play(beep, 0.4)
+        saved = self._record(audio_source, caller)
+        if saved is None:
+            result["choice"] = "message"
+            result["note"] = "no audio transport on this call; nothing recorded"
+            log("record: no audio source; message not recorded")
+            return result
+        path, seconds, end_digit = saved
+        result["choice"] = "message"
+        result["file"] = str(path)
+        result["seconds"] = round(seconds, 2)
+        result["ended_by"] = end_digit or "silence"
+        if seconds > 0.0:
+            if do_notify:
+                notify(NOTIFY_SAVED)
+        return result
+
+    # -- internals ---------------------------------------------------------
+    def _await_digit(self, window, key_feed, audio_source):
+        """The menu window. With a live audio stream the window is measured
+        in AUDIO seconds (a call is real time, a test is not); with only a
+        key transport it is wall clock."""
+        if audio_source is None:
+            deadline = time.monotonic() + window
+            while time.monotonic() < deadline:
+                key = self._poll_key(key_feed)
+                if key:
+                    return key
+                time.sleep(0.05)
+            return None
+        spent = 0.0
+        while spent < window:
+            key = self._poll_key(key_feed)
+            if key:
+                return key
+            chunk = audio_source()
+            if chunk is None:
+                break
+            digit = decode_dtmf(chunk)
+            if digit:
+                log("dtmf: key %r (from audio)" % digit)
+                return digit
+            spent += len(chunk) / float(RATE)
+        return None
+
+    @staticmethod
+    def _poll_key(key_feed):
+        if key_feed is None:
+            return None
+        try:
+            key = key_feed()
+        except StopIteration:
+            key = ""
+        if key:
+            log("dtmf: key %r (from transport)" % key)
+            return key
+        return None
+
+    def _record(self, audio_source, caller="unknown caller"):
+        if audio_source is None:
+            return None
+        frames = array.array("h")
+        rate = RATE
+        quiet = 0.0
+        spoken = False
+        end_digit = None
+        with tempfile.TemporaryDirectory() as td:
+            raw_path = Path(td) / "raw.wav"
+            chunk_secs = 0.1
+            per_chunk = int(rate * chunk_secs)
+            while True:
+                block = audio_source()
+                if block is None:
+                    break
+                frames.extend(block)
+                level = _rms(block)
+                if level >= SPEECH_THRESHOLD:
+                    spoken = True
+                    quiet = 0.0
+                elif spoken:
+                    quiet += chunk_secs
+                    if quiet >= self.silence_stop:
+                        break
+                digit = decode_dtmf(block)
+                if digit == "#":
+                    end_digit = "#"
+                    break
+                if len(frames) / float(rate) >= self.max_message:
+                    break
+            if not frames:
+                return None
+            _write_mono(raw_path, frames, rate)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            out = state_dir() / ("msg_%s.wav" % stamp)
+            shutil.copyfile(raw_path, out)
+        _write_index(caller_note=caller, path=out,
+                     seconds=len(frames) / float(rate))
+        log("record: saved %s (%.1fs, ended by %s)"
+            % (out.name, len(frames) / float(rate), end_digit or "silence"))
+        return out, len(frames) / float(rate), end_digit
+
+    def _temp_wav(self, name):
+        p = Path(tempfile.gettempdir()) / ("bunny_vm_%s.wav" % name)
+        return p
+
+
+def _rms(block):
+    if not block:
+        return 0.0
+    total = 0
+    for x in block:
+        total += x * x
+    return math.sqrt(total / float(len(block)))
+
+
+def _write_mono(path, frames, rate=RATE):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(frames.tobytes())
+
+
+def _write_index(caller_note, path, seconds):
+    """Append a saved message to the inbox index."""
+    entry = {"file": str(path), "saved": time.strftime("%FT%TZ", time.gmtime()),
+             "seconds": round(seconds, 2)}
+    if caller_note:
+        entry["caller"] = caller_note
+    index_path = state_dir() / "index.json"
+    try:
+        with open(index_path, "r", encoding="utf-8") as fh:
+            index = json.load(fh)
+    except (OSError, ValueError):
+        index = {"messages": []}
+    index.setdefault("messages", []).append(entry)
+    with open(index_path, "w", encoding="utf-8") as fh:
+        json.dump(index, fh, indent=2)
+        fh.write("\n")
+
+
+def read_index():
+    try:
+        with open(state_dir() / "index.json", "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {"messages": []}
+
+
+# --------------------------------------------------------------------------
+# the service
+# --------------------------------------------------------------------------
+SOCKET_NAME = "bunny-voicemail.sock"
+
+
+def socket_path():
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/bunny"
+    return Path(runtime) / SOCKET_NAME
+
+
+def serve():
+    """Accept JSON call events on the socket, one call at a time."""
+    config, detect, dsp = load_os_voice()
+    greeting_text = greeting_text_for(config)
+    backend = detect(config) if detect and config else None
+    pitch = voice_pitch_for(config)
+    greeting = Greeting(greeting_text, state_dir(), backend, dsp, pitch)
+    machine = Machine(greeting, SpeakerSink() if shutil.which("paplay")
+                      or shutil.which("pw-play") or shutil.which("aplay")
+                      else NullSink())
+    path = socket_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            path.unlink()
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        server.listen(2)
+    except OSError as exc:
+        log("serve: cannot bind %s: %r" % (path, exc))
+        print("cannot bind %s: %s" % (path, exc), file=sys.stderr)
+        return 1
+    log("serve: listening on %s (greeting backend %s)"
+        % (path, getattr(backend, "name", "none")))
+    print("listening on %s" % path)
+    while True:
+        try:
+            conn, _ = server.accept()
+        except OSError:
+            break
+        with conn:
+            try:
+                buf = b""
+                while b"\n" not in buf:
+                    part = conn.recv(4096)
+                    if not part:
+                        break
+                    buf += part
+                event = json.loads(buf.decode("utf-8").strip())
+            except (ValueError, OSError):
+                continue
+            caller = str(event.get("caller") or "unknown caller")
+            keys = list(event.get("keys") or [])
+            audio = None
+            it = iter(keys)
+
+            def key_feed():
+                try:
+                    return next(it)
+                except StopIteration:
+                    return ""
+
+            result = machine.handle_call(caller, key_feed=key_feed,
+                                         audio_source=audio)
+            try:
+                conn.sendall((json.dumps(result) + "\n").encode("utf-8"))
+            except OSError:
+                pass
+
+
+def greeting_text_for(config):
+    if os.environ.get("BUNBUN_VOICEMAIL_GREETING"):
+        return os.environ["BUNBUN_VOICEMAIL_GREETING"].strip()
+    for source in (getattr(config, "voicemail_greeting", None),):
+        if source:
+            return str(source).strip()
+    return DEFAULT_GREETING
+
+
+def voice_pitch_for(config):
+    try:
+        return max(0.5, min(1.5, float(getattr(config, "voice_pitch", 1.18))))
+    except (TypeError, ValueError):
+        return 1.18
+
+
+# --------------------------------------------------------------------------
+# the verbs
+# --------------------------------------------------------------------------
+def cmd_status(args):
+    config, detect, dsp = load_os_voice()
+    backend = detect(config) if detect and config else None
+    index = read_index()
+    messages = index.get("messages", [])
+    total = sum(m.get("seconds", 0.0) for m in messages)
+    print("greeting   : %s" % ("custom" if greeting_text_for(config) != DEFAULT_GREETING
+                               else "default (Chief Carrot Officer)"))
+    print("voice      : %s (pitch %.2f)" % (getattr(backend, "name", "none"),
+                                            voice_pitch_for(config)))
+    print("inbox      : %d message(s), %.1fs total" % (len(messages), total))
+    print("inbox dir  : %s" % state_dir())
+    print("socket     : %s" % socket_path())
+    return 0
+
+
+def cmd_inbox(args):
+    messages = read_index().get("messages", [])
+    if not messages:
+        print("inbox is empty (which is allowed to be the good news)")
+        return 0
+    for i, m in enumerate(messages, 1):
+        print("%d. %s  %4.1fs  %s" % (i, m.get("saved", "?"),
+                                      m.get("seconds", 0.0), m.get("file", "?")))
+    return 0
+
+
+def cmd_play(args):
+    messages = read_index().get("messages", [])
+    if not messages:
+        print("nothing to play; the inbox is empty")
+        return 1
+    if str(args.number).lower() in ("last", "l"):
+        pick = messages[-1]
+    else:
+        try:
+            pick = messages[int(args.number) - 1]
+        except (ValueError, IndexError):
+            print("no message %r (inbox has %d)" % (args.number, len(messages)))
+            return 1
+    path = pick.get("file")
+    if not path or not Path(path).is_file():
+        log("play: file missing: %r" % path)
+        print("that message's file is missing: %s" % path)
+        return 1
+    sink = SpeakerSink() if (shutil.which("pw-play") or shutil.which("paplay")
+                             or shutil.which("aplay")) else NullSink()
+    sink.play(path, wav_duration(path))
+    print("played %s" % path)
+    return 0
+
+
+def cmd_demo(args):
+    """Prove the whole flow, three ways, with no real call needed."""
+    config, detect, dsp = load_os_voice()
+    backend = detect(config) if detect and config else None
+    pitch = args.pitch if args.pitch else voice_pitch_for(config)
+    text = args.greeting_text or os.environ.get("BUNBUN_VOICEMAIL_GREETING") \
+        or greeting_text_for(config)
+    greeting = Greeting(text, state_dir(), backend, dsp, pitch)
+    sink = SpeakerSink() if (shutil.which("pw-play") or shutil.which("paplay")
+                             or shutil.which("aplay")) else NullSink()
+    machine = Machine(greeting, sink, max_message=args.max_seconds)
+
+    def speech_then_silence(seconds_speaking=2.0, end_tone=None):
+        """A fake caller: talking bursts, then quiet, then maybe a key tone."""
+        plan = []
+        for _ in range(int(seconds_speaking / 0.3)):
+            plan.append(dtmf_tone_frames("5", 0.1, amplitude=6000))  # voice-ish
+            plan.append(array.array("h", (0 for _ in range(int(RATE * 0.1)))))
+        plan.append(array.array("h", (0 for _ in range(int(RATE * 0.2)))))
+        if end_tone:
+            plan.append(dtmf_tone_frames(end_tone, 0.3))
+        plan.append(array.array("h", (0 for _ in range(int(RATE * 0.2)))))
+        it = iter(plan)
+        return lambda: next(it, None)
+
+    print("== call 1: caller presses 1 ==")
+    r = machine.handle_call("demo caller", key_feed=lambda: "1")
+    print(json.dumps(r, indent=2))
+    print("== call 2: caller presses 0 ==")
+    r = machine.handle_call("demo caller", key_feed=lambda: "0")
+    print(json.dumps(r, indent=2))
+    print("== call 3: caller leaves a message, ends with a real '#' tone ==")
+    r = machine.handle_call("demo caller",
+                            audio_source=speech_then_silence(2.0, "#"))
+    print(json.dumps(r, indent=2))
+    print("== inbox ==")
+    cmd_inbox(args)
+    print("== status ==")
+    cmd_status(args)
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="bunny-voicemail", description="the BunnyOS answering machine")
+    parser.add_argument("--greeting-text", help="override the greeting text")
+    parser.add_argument("--pitch", type=float, help="greeting pitch override")
+    parser.add_argument("--max-seconds", type=float, default=MAX_MESSAGE,
+                        help="max recorded message seconds")
+    sub = parser.add_subparsers(dest="verb")
+    sub.add_parser("status")
+    sub.add_parser("inbox")
+    play = sub.add_parser("play")
+    play.add_argument("number", help="message number, or 'last'")
+    demo = sub.add_parser("demo")
+    demo.add_argument("--silent", action="store_true",
+                      help="skip the printed status at the end")
+    sub.add_parser("serve")
+    args = parser.parse_args(argv)
+    verb = args.verb or "status"
+    if verb == "status":
+        return cmd_status(args)
+    if verb == "inbox":
+        return cmd_inbox(args)
+    if verb == "play":
+        return cmd_play(args)
+    if verb == "demo":
+        return cmd_demo(args)
+    if verb == "serve":
+        return serve()
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
